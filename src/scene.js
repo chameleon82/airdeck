@@ -225,7 +225,7 @@ export class Stage {
         }
         g.stroke();
         g.fillStyle = near ? '#ff6b6b' : 'rgba(255,255,255,0.8)';
-        g.fillText(near ? 'too close' : 'move closer', hand.points[0].x, hand.points[0].y + 18);
+        g.fillText(`${near ? 'too close' : 'move closer'} · ${hand.cm.toFixed(0)} cm`, hand.points[0].x, hand.points[0].y + 18);
         continue;
       }
       g.strokeStyle = 'rgba(80,200,255,0.9)';

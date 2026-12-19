@@ -145,13 +145,13 @@ function vSlot(g, xc, y0, y1, u, { ticks = 10, major = 5, tickGap = 21 * u, tick
 export function drawBackground(g, w, h, L) {
   const u = h / 720;
   g.clearRect(0, 0, w, h);
-  L.decks.forEach((d) => deckChassis(g, d, u));
-  mixerPanel(g, L.mixer, u);
+  const c = L.chassis;
+  panelBody(g, c.x0, c.y0, c.x1 - c.x0, c.y1 - c.y0, 18 * u, u); // one chassis for the whole device
+  L.decks.forEach((d) => deckSection(g, d, u));
+  mixerPanel(g, L, u);
 }
 
-function deckChassis(g, d, u) {
-  const c = d.chassis;
-  panelBody(g, c.x0, c.y0, c.x1 - c.x0, c.y1 - c.y0, 16 * u, u);
+function deckSection(g, d, u) {
   const { cx, cy, r } = d.platter;
 
   // soft shadow, chrome ring and dark well under the platter
@@ -197,13 +197,38 @@ function deckChassis(g, d, u) {
   text(g, 'START / STOP', pcx, p.y1 + 9 * u, 9 * u, { spacing: 1.2, color: 'rgba(255,255,255,0.7)' });
 }
 
-function mixerPanel(g, M, u) {
+// The mixer is a face plate set into the chassis between the two decks: a slightly darker inset with a groove
+// (seam) on each side, so the three sections read as one device.
+function mixerPanel(g, L, u) {
+  const M = L.mixer;
+  const c = L.chassis;
   const p = M.panel;
   const pw = p.x1 - p.x0;
   const ph = p.y1 - p.y0;
   const X = (f) => p.x0 + f * pw;
   const Y = (f) => p.y0 + f * ph;
-  panelBody(g, p.x0, p.y0, pw, ph, 14 * u, u);
+
+  const plate = { x0: p.x0, x1: p.x1, y0: c.y0 + 6 * u, y1: c.y1 - 6 * u };
+  g.save();
+  rr(g, plate.x0, plate.y0, plate.x1 - plate.x0, plate.y1 - plate.y0, 12 * u);
+  g.fillStyle = lin(g, 0, plate.y0, 0, plate.y1, [[0, '#1b1c20'], [1, '#101113']]);
+  g.fill();
+  g.clip();
+  for (let yy = plate.y0, i = 0; yy < plate.y1; yy += 2 * u, i++) {
+    g.fillStyle = `rgba(255,255,255,${0.006 + 0.014 * (((i * 6151) % 13) / 13)})`;
+    g.fillRect(plate.x0, yy, plate.x1 - plate.x0, Math.max(1, u));
+  }
+  g.restore();
+  // seams: a dark groove with a light lip, top to bottom, either side of the plate
+  for (const x of [plate.x0, plate.x1]) {
+    g.strokeStyle = 'rgba(0,0,0,0.85)';
+    g.lineWidth = 3 * u;
+    line(g, x, c.y0 + 4 * u, x, c.y1 - 4 * u);
+    g.strokeStyle = 'rgba(255,255,255,0.1)';
+    g.lineWidth = 1;
+    line(g, x + (x === plate.x0 ? 2 : -2) * u, c.y0 + 4 * u, x + (x === plate.x0 ? 2 : -2) * u, c.y1 - 4 * u);
+  }
+  for (const [sx, sy] of [[plate.x0 + 12 * u, plate.y0 + 12 * u], [plate.x1 - 12 * u, plate.y0 + 12 * u], [plate.x0 + 12 * u, plate.y1 - 12 * u], [plate.x1 - 12 * u, plate.y1 - 12 * u]]) screw(g, sx, sy, 4 * u);
 
   // section dividers and the sound-colour band
   g.strokeStyle = 'rgba(255,255,255,0.13)';
@@ -238,7 +263,7 @@ function mixerPanel(g, M, u) {
   g.lineWidth = 1.2 * u;
   g.stroke();
   const mw = m.x1 - m.x0;
-  [['CH1', 0.16], ['MASTER', 0.5], ['CH2', 0.84]].forEach(([label, f]) => text(g, label, m.x0 + mw * f, m.y1 + 10 * u, 6.5 * u, { color: 'rgba(255,255,255,0.6)', spacing: 0.3 }));
+  [['1', 0.16], ['M', 0.5], ['2', 0.84]].forEach(([label, f]) => text(g, label, m.x0 + mw * f, m.y1 + 10 * u, 8 * u, { color: 'rgba(255,255,255,0.65)', spacing: 0.3 }));
 
   // channel faders
   M.faders.forEach((f, ch) => {

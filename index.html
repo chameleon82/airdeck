@@ -2,10 +2,13 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0b0f" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
   <title>AirDeck — touch-free DJ decks</title>
   <style>
-    html, body { margin: 0; height: 100%; background: #0b0b0f; color: #eee; font-family: system-ui, sans-serif; overflow: hidden; }
+    html, body { margin: 0; height: 100%; height: 100dvh; background: #0b0b0f; color: #eee; font-family: system-ui, sans-serif; overflow: hidden; overscroll-behavior: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
     body { display: grid; place-items: center; }
     [hidden] { display: none !important; } /* ids below set display, which would otherwise beat the hidden attribute */
     #stage { position: relative; overflow: hidden; } /* the video is scaled up inside to show only the central crop */
@@ -13,24 +16,32 @@
     /* the camera feed is only analysed, never shown behind the equipment */
     #video { opacity: 0; pointer-events: none; }
     #stage { background: radial-gradient(ellipse at 50% 40%, #1b1d22, #0b0c0f 75%); }
-    #inset { position: fixed; right: 12px; bottom: 12px; width: 256px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.25); background: #000; }
-    #intro { position: fixed; inset: 0; display: grid; place-content: center; gap: 12px; text-align: center; padding: 24px; }
+    #inset { position: fixed; z-index: 4; right: 12px; bottom: 12px; width: 256px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.25); background: #000; }
+    /* intro: its own scroll area, so a long text never traps the Start button off-screen */
+    #intro { position: fixed; inset: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+    .intro-box { max-width: 640px; margin: 0 auto; padding: 20px 20px 16px; text-align: center; }
+    .intro-box ul { text-align: left; line-height: 1.55; padding-left: 20px; }
+    .intro-bar { position: sticky; bottom: 0; padding: 22px 16px calc(14px + env(safe-area-inset-bottom)); text-align: center; background: linear-gradient(to bottom, rgba(11,11,15,0), #0b0b0f 45%); }
+    .mobile-tip { display: none; background: rgba(255,211,76,0.12); border: 1px solid rgba(255,211,76,0.5); border-radius: 10px; padding: 10px 14px; text-align: left; font-size: 14px; line-height: 1.45; }
+    #rotate { display: none; position: fixed; inset: 0; z-index: 100; background: #0b0b0f; align-items: center; justify-content: center; text-align: center; padding: 24px; font-size: 20px; line-height: 1.4; }
+    #rotate b { display: block; font-size: 52px; margin-bottom: 8px; }
+    #menuBtn { display: none; position: fixed; left: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 5; width: 46px; height: 46px; border-radius: 23px; background: #e8503a; color: #fff; border: 0; font-size: 22px; cursor: pointer; box-shadow: 0 4px 14px rgba(0,0,0,0.5); }
     #intro button, #controls button, #controls label { background: #e8503a; color: #fff; border: 0; border-radius: 8px; padding: 10px 18px; font-size: 16px; cursor: pointer; }
     #controls { position: fixed; left: 12px; bottom: 12px; display: flex; gap: 8px; align-items: center; }
     #controls input[type=file] { display: none; }
     #controls .reach { background: rgba(0,0,0,0.5); display: flex; gap: 6px; align-items: center; font-size: 13px; }
-    #calibPanel { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(780px, 94vw); background: rgba(12,13,16,0.97); border: 1px solid rgba(255,255,255,0.18); border-radius: 16px; padding: 18px 22px 20px; box-shadow: 0 20px 70px rgba(0,0,0,0.7); z-index: 10; }
-    #calibPanel h2 { margin: 6px 0 14px; font-size: 22px; }
-    .cp-head { display: flex; justify-content: space-between; align-items: center; color: #ffd34c; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; font-size: 13px; }
+    #calibPanel { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(720px, 94vw); max-height: calc(100vh - 24px); overflow-y: auto; box-sizing: border-box; background: rgba(12,13,16,0.97); border: 1px solid rgba(255,255,255,0.18); border-radius: 16px; padding: 0 20px 0; box-shadow: 0 20px 70px rgba(0,0,0,0.7); z-index: 10; }
+    #calibPanel h2 { margin: 4px 0 10px; font-size: 18px; line-height: 1.25; }
+    .cp-head { position: sticky; top: 0; z-index: 2; background: rgb(12,13,16); padding: 12px 0 8px; display: flex; justify-content: space-between; align-items: center; color: #ffd34c; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; font-size: 13px; }
     .cp-head button { background: transparent; border: 1px solid rgba(255,255,255,0.3); color: #ddd; border-radius: 6px; padding: 4px 10px; cursor: pointer; }
-    .cp-row { display: flex; gap: 14px; align-items: stretch; flex-wrap: wrap; }
-    .cp-card { flex: 1 1 150px; min-width: 130px; opacity: 0.35; border: 2px solid transparent; border-radius: 14px; transition: opacity 0.2s; }
-    .cp-card.active { opacity: 1; border-color: rgba(255,255,255,0.5); }
-    .cp-card svg { display: block; width: 100%; height: auto; }
-    .cp-live { flex: 1 1 200px; min-width: 180px; }
-    #cpHand { width: 100%; height: auto; border-radius: 14px; background: #0b0c0f; display: block; }
+    .cp-row { display: flex; gap: 12px; align-items: center; justify-content: center; flex-wrap: wrap; }
+    .cp-card { display: none; flex: 0 0 auto; border: 2px solid rgba(255,255,255,0.35); border-radius: 14px; overflow: hidden; }
+    .cp-card.active { display: block; }
+    .cp-card svg { display: block; width: auto; height: min(170px, 24vh); aspect-ratio: 200 / 175; }
+    .cp-live { flex: 0 0 auto; text-align: center; }
+    #cpHand { width: auto; height: min(170px, 24vh); max-width: 100%; border-radius: 14px; background: #0b0c0f; display: block; margin: 0 auto; }
     .cp-caption { font-size: 12px; color: #9aa0a8; text-align: center; margin-top: 4px; }
-    #cpGauge { position: relative; height: 26px; margin: 22px 0 6px; border-radius: 13px; background: #23262c; overflow: visible; }
+    #cpGauge { position: relative; height: 22px; margin: 18px 0 6px; border-radius: 13px; background: #23262c; overflow: visible; }
     #cpGauge .zone { position: absolute; top: 0; bottom: 0; border-radius: 13px; background: rgba(76,255,138,0.28); border: 1px solid rgba(76,255,138,0.7); box-sizing: border-box; }
     #cpGauge .zone.dim { background: rgba(255,255,255,0.06); border-color: rgba(255,255,255,0.18); }
     #cpMarker { position: absolute; top: -5px; bottom: -5px; width: 6px; margin-left: -3px; border-radius: 3px; background: #ffb347; box-shadow: 0 0 8px #ffb347; }
@@ -39,13 +50,29 @@
     .cp-mark span { position: absolute; top: 34px; transform: translateX(-50%); white-space: nowrap; font-size: 11px; color: #ddd; }
     .cp-ends { display: flex; justify-content: space-between; font-size: 12px; color: #9aa0a8; }
     #cpReading { font: 700 15px ui-monospace, monospace; margin: 8px 0 4px; }
-    .cp-progress { height: 10px; background: #23262c; border-radius: 5px; overflow: hidden; margin: 8px 0; }
+    .cp-progress { height: 8px; background: #23262c; border-radius: 4px; overflow: hidden; margin: 6px 0; }
     #cpFill { height: 100%; width: 0; background: #4cff8a; transition: width 0.08s linear; }
-    #cpMsg { min-height: 2.6em; margin: 6px 0 0; color: #e6e6ea; }
-    .cp-actions { text-align: right; margin-top: 8px; }
+    #cpMsg { min-height: 2.4em; margin: 4px 0 0; color: #e6e6ea; font-size: 14px; line-height: 1.35; }
+    .cp-actions { position: sticky; bottom: 0; z-index: 2; background: rgb(12,13,16); text-align: right; padding: 10px 0 12px; margin-top: 4px; }
     .cp-actions button { background: #e8503a; color: #fff; border: 0; border-radius: 8px; padding: 9px 20px; font-size: 16px; cursor: pointer; }
     #hud { position: fixed; left: 12px; top: 10px; font: 13px ui-monospace, monospace; background: rgba(0,0,0,0.5); padding: 4px 8px; border-radius: 6px; }
     ul { text-align: left; margin: 0 auto; line-height: 1.6; }
+    /* touch devices: bigger tap targets, and a hint about how to set the phone up */
+    @media (pointer: coarse) { .mobile-tip { display: block; } #intro button { padding: 14px 40px; font-size: 18px; } }
+    /* a wide device needs a wide screen: ask phones held upright to turn */
+    @media (orientation: portrait) and (max-width: 900px) { #rotate { display: flex; } }
+    /* small screens: the controls fold away behind a button instead of covering the gear */
+    @media (max-width: 900px), (max-height: 560px) {
+      #menuBtn:not([hidden]) { display: block; }
+      #controls { display: none; left: 10px; right: 10px; bottom: calc(66px + env(safe-area-inset-bottom)); flex-wrap: wrap; padding: 10px; border-radius: 12px; background: rgba(8,9,11,0.94); max-height: calc(100dvh - 96px); overflow-y: auto; z-index: 5; }
+      #controls.open { display: flex; }
+      #controls button, #controls label { padding: 8px 12px; font-size: 14px; }
+      #hud { font-size: 10px; max-width: 72vw; }
+      #inset { width: 140px; right: 10px; bottom: calc(66px + env(safe-area-inset-bottom)); }
+      #calibPanel { width: 96vw; }
+      #calibPanel h2 { font-size: 15px; }
+      #cpMsg { font-size: 13px; }
+    }
   </style>
 </head>
 <body>
@@ -58,20 +85,26 @@
   <div id="hud"></div>
 
   <div id="intro">
+   <div class="intro-box">
     <h1>AirDeck</h1>
+    <p class="mobile-tip"><b>On a phone or tablet:</b> turn it to <b>landscape</b>, prop it up with the front camera facing you (or lay it flat, camera up), and hold your hands about <b>30–40 cm</b> from it. Use headphones or a speaker.</p>
     <ul>
       <li><b>Pinch</b> (thumb + index) on a record to grab it, then rotate your hand to scratch. Release and it spins back to speed.</li>
       <li><b>Pinch</b> START / STOP to start or stop a deck.</li>
       <li><b>Point one finger</b> (index out, other fingers curled) and touch the record without pinching: on the <b>rim</b> it drags and slows the record slightly (nearer the edge = slower); <b>circling near the centre</b> spins it up (clockwise = faster, anticlockwise = slower). Use it to match BPM.</li>
       <li><b>Pinch a knob and twist your hand</b> (clockwise = up), like turning a real knob: TRIM, HI / MID / LOW, COLOR (filter: left = low-pass, right = high-pass), MASTER.</li>
       <li><b>Pinch and slide</b> the channel faders, crossfader and tempo sliders above each record (&plusmn;8%, right = faster). Pinch SMOOTH/SHARP and REVERSE to switch the crossfader curve and direction.</li>
-      <li>Hands too far from the camera turn grey ("move closer") and hands too close turn red ("too close"); both are ignored. Use the <b>Reach</b> slider to set how close is close enough.</li>
+      <li>Keep your hands on a flat plane about <b>30–40 cm</b> from the camera, like touching a real surface: farther turns a hand grey ("move closer"), closer turns it red ("too close"), and both are ignored. <b>Calibrate</b> (button at the bottom) sets your own comfortable distance, your pinch, and how far you turn knobs. Use the <b>Reach</b> slider to set how close is close enough.</li>
       <li>The camera feed isn't shown. It watches a wider area than the screen: the screen is the central part of the camera's view, so you can reach every corner without your hand leaving the camera frame. Tick <b>Camera view</b> to see what the camera sees (the yellow box is the screen), and use the <b>Margin</b> slider to widen or narrow it.</li>
       <li>Keys 1 / 2 toggle play on deck A / B. Works best with a wide (16:9) camera and both hands in view.</li>
     </ul>
     <p id="status">Needs camera access and headphones/speakers. Best with good light.</p>
-    <button id="start">Start</button>
+   </div>
+   <div class="intro-bar"><button id="start">Start</button></div>
   </div>
+
+  <div id="rotate"><div><b>↻</b>Turn your device to landscape<br><small>AirDeck is a wide DJ setup</small></div></div>
+  <button id="menuBtn" aria-label="Menu" hidden>☰</button>
 
   <canvas id="inset" width="256" height="144" hidden></canvas>
 
@@ -79,7 +112,22 @@
     <div class="cp-head"><span id="cpStep">Step 1 of 2</span><button id="cpCancel">Cancel</button></div>
     <h2 id="cpTitle"></h2>
     <div class="cp-row">
-      <div id="cpPinchCard" class="cp-card"><svg viewBox="0 0 200 175">
+      <div id="cpCard-distance" class="cp-card"><svg viewBox="0 0 200 175">
+  <rect width="200" height="175" rx="14" fill="#15171b"/>
+  <rect x="12" y="62" width="30" height="50" rx="6" fill="#3a3d44" stroke="#8a8f98" stroke-width="2"/>
+  <circle cx="27" cy="87" r="10" fill="#0b0c0f" stroke="#5ad1ff" stroke-width="3"/><circle cx="27" cy="87" r="3.5" fill="#5ad1ff"/>
+  <path d="M42 70 L150 40 M42 104 L150 140" stroke="#5ad1ff" stroke-width="1.5" stroke-dasharray="4 5" fill="none" opacity="0.6"/>
+  <rect x="120" y="30" width="3" height="115" fill="#4cff8a" opacity="0.9"/>
+  <rect x="104" y="30" width="36" height="115" fill="#4cff8a" opacity="0.15"/>
+  <g stroke="#e0bd9d" stroke-width="13" stroke-linecap="round" fill="none">
+    <path d="M146 62 L172 58"/><path d="M146 78 L176 76"/><path d="M146 94 L174 94"/><path d="M146 110 L170 114"/>
+  </g>
+  <rect x="124" y="56" width="32" height="68" rx="14" fill="#e0bd9d" stroke="#c99f7c" stroke-width="2"/>
+  <text x="81" y="150" text-anchor="middle" font-family="Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="700" fill="#ffd34c">30–40 cm</text>
+  <path d="M46 160 L116 160" stroke="#ffd34c" stroke-width="2.5"/>
+  <path d="M46 160 l9 -5 v10z M116 160 l-9 -5 v10z" fill="#ffd34c"/>
+</svg></div>
+      <div id="cpCard-closed" class="cp-card"><svg viewBox="0 0 200 175">
   <rect width="200" height="175" rx="14" fill="#15171b"/>
   <g stroke="#c99f7c" stroke-width="19" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M118 120 L124 56"/><path d="M137 124 L148 66"/><path d="M153 130 L168 86"/></g>
     <g stroke="#e0bd9d" stroke-width="15" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M118 120 L124 56"/><path d="M137 124 L148 66"/><path d="M153 130 L168 86"/><path d="M101 118 Q95 84 80 62"/><path d="M66 128 Q50 98 80 62"/></g>
@@ -87,7 +135,7 @@
   <circle cx="80" cy="61" r="19" fill="none" stroke="#4cff8a" stroke-width="3.5"/>
   <circle cx="80" cy="61" r="7" fill="#4cff8a"/>
 </svg></div>
-      <div id="cpOpenCard" class="cp-card"><svg viewBox="0 0 200 175">
+      <div id="cpCard-open" class="cp-card"><svg viewBox="0 0 200 175">
   <rect width="200" height="175" rx="14" fill="#15171b"/>
   <g stroke="#c99f7c" stroke-width="19" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M118 120 L124 56"/><path d="M137 124 L148 66"/><path d="M153 130 L168 86"/></g>
     <g stroke="#e0bd9d" stroke-width="15" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M118 120 L124 56"/><path d="M137 124 L148 66"/><path d="M153 130 L168 86"/><path d="M101 118 L96 42"/><path d="M66 128 Q36 104 24 70"/></g>
@@ -96,6 +144,17 @@
   <path d="M34 62 L86 40" stroke="#5ad1ff" stroke-width="2.5" stroke-dasharray="6 5" fill="none"/>
   <path d="M30 59 l9 1 -5 7z M92 38 l-9 -1 5 -7z" fill="#5ad1ff"/>
 </svg></div>
+      <div id="cpCard-twist" class="cp-card"><svg viewBox="0 0 200 175">
+  <rect width="200" height="175" rx="14" fill="#15171b"/>
+  <g stroke="#c99f7c" stroke-width="19" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M118 122 L124 62"/><path d="M137 126 L148 72"/><path d="M153 132 L168 92"/></g>
+  <g stroke="#e0bd9d" stroke-width="15" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M118 122 L124 62"/><path d="M137 126 L148 72"/><path d="M153 132 L168 92"/><path d="M101 120 Q95 90 82 68"/><path d="M66 130 Q50 102 82 68"/></g>
+  <rect x="58" y="106" width="118" height="58" rx="26" fill="#e0bd9d"/>
+  <circle cx="82" cy="67" r="7" fill="#4cff8a"/>
+  <path d="M30 46 A64 64 0 0 1 82 14" stroke="#ffd34c" stroke-width="3.5" fill="none" stroke-linecap="round"/>
+  <path d="M82 14 l-10 -2 6 10z" fill="#ffd34c" transform="rotate(10 82 14)"/>
+  <path d="M134 22 A64 64 0 0 1 176 56" stroke="#ffd34c" stroke-width="3.5" fill="none" stroke-linecap="round"/>
+  <path d="M176 56 l-9 -5 -2 11z" fill="#ffd34c"/>
+</svg></div>
       <div class="cp-live"><canvas id="cpHand" width="260" height="220"></canvas><div class="cp-caption">What the camera sees</div></div>
     </div>
     <div id="cpGauge">
@@ -103,7 +162,7 @@
       <div id="cpMarks"></div>
       <div id="cpMarker" hidden></div>
     </div>
-    <div class="cp-ends"><span>0 = fingertips touching</span><span>1 = wide apart</span></div>
+    <div class="cp-ends"><span id="cpEndL"></span><span id="cpEndR"></span></div>
     <div id="cpReading"></div>
     <div class="cp-progress"><div id="cpFill"></div></div>
     <p id="cpMsg"></p>
@@ -115,7 +174,6 @@
     <label>Load A<input id="file0" type="file" accept="audio/*" /></label>
     <button id="play1">Play B</button>
     <label>Load B<input id="file1" type="file" accept="audio/*" /></label>
-    <label class="reach">Reach <input id="reach" type="range" min="0.05" max="0.3" step="0.005" /> <span id="reachVal"></span></label>
     <label class="reach" title="Show what each hand is doing, or why a grab is not happening"><input id="hints" type="checkbox" /> Hints</label>
     <button id="calib" title="Record your own closed and open pinch to set the Pinch threshold">Calibrate pinch</button>
     <label class="reach" title="How close thumb and index must be to count as a pinch. Lower = stricter.">Pinch <input id="pinch" type="range" min="0.1" max="0.45" step="0.01" /> <span id="pinchVal"></span></label>

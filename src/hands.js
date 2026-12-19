@@ -23,7 +23,10 @@ export class HandTracker {
 
   async init() {
     const stream = await navigator.mediaDevices.getUserMedia({
-      video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 }, facingMode: 'user' },
+      // phones get a lighter stream: they have to run the hand model as well
+      video: matchMedia('(pointer: coarse)').matches
+        ? { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 30 }, facingMode: 'user' }
+        : { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 }, facingMode: 'user' },
       audio: false,
     });
     // Some devices (mostly phones) can zoom out: use the widest view so hands near the edges stay in frame.

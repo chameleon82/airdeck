@@ -1,7 +1,7 @@
 import { createAudio } from './audio.js';
 import { HandTracker, HAND_CONNECTIONS } from './hands.js';
-import { GestureMapper, analyzeHand } from './gestures.js';
-import { PinchCalibration, CLOSED_ZONE_MAX, OPEN_ZONE_MIN } from './calibration.js';
+import { GestureMapper, analyzeHand, NEAR_CM, FAR_CM } from './gestures.js';
+import { Calibration, CLOSED_ZONE_MAX, OPEN_ZONE_MIN, TWIST_TARGET } from './calibration.js';
 import { Stage } from './scene.js';
 
 const $ = (id) => document.getElementById(id);
@@ -36,7 +36,18 @@ function togglePlay(i) {
   $(`play${i}`).textContent = `${audio.decks[i].playing ? 'Pause' : 'Play'} ${'AB'[i]}`;
 }
 
+const coarse = matchMedia('(pointer: coarse)').matches;
+
+// Phones: go fullscreen and ask for landscape (best effort; works on Android Chrome, not iOS Safari).
+// Called straight from the Start tap, because browsers only allow this from a user gesture.
+function goLandscape() {
+  const el = document.documentElement;
+  const full = el.requestFullscreen?.({ navigationUI: 'hide' }) ?? Promise.resolve();
+  full.then(() => screen.orientation?.lock?.('landscape')).catch(() => {});
+}
+
 async function start() {
+  if (coarse) goLandscape();
   $('start').disabled = true;
   try {
     status.textContent = 'Rendering demo tracks…';
@@ -51,8 +62,10 @@ async function start() {
   }
   $('intro').hidden = true;
   $('controls').hidden = false;
+  $('menuBtn').hidden = false;
   fit();
   addEventListener('resize', fit);
+  addEventListener('orientationchange', () => setTimeout(fit, 300)); // phones report the new size a moment late
   togglePlay(0);
   requestAnimationFrame(loop);
 }
@@ -82,10 +95,10 @@ function loop(now) {
     levels: mixer.levels(),
   });
 
-  const reaches = (state?.hands ?? []).map((hd) => `${(hd.track.reach * 100).toFixed(0)}%`).join('/');
+  const reaches = (state?.hands ?? []).map((hd) => `${hd.cm.toFixed(0)}cm`).join('/');
   const pinches = (state?.hands ?? []).map((hd) => hd.pinchRatio.toFixed(2)).join('/');
   hud.textContent =
-    `cam ${fps.toFixed(0)} fps · infer ${tracker.inferMs.toFixed(0)} ms · reach ${reaches || '-'} · pinch ${pinches || '-'} (on <${mapper.pinchOn.toFixed(2)}) · ` +
+    `cam ${fps.toFixed(0)} fps · infer ${tracker.inferMs.toFixed(0)} ms · dist ${reaches || '-'} · pinch ${pinches || '-'} (on <${mapper.pinchOn.toFixed(2)}) · ` +
     decks
       .map((d, i) => `${'AB'[i]} ${d.rate.toFixed(2)}x ${((state?.pitch[i] ?? 0) * 100).toFixed(1)}%${state?.grabbed[i] ? ' GRAB' : ''}`)
       .join(' · ');
@@ -154,18 +167,18 @@ pinch.addEventListener('input', () => {
   showPinch();
 });
 
-// Guided pinch calibration (logic in calibration.js): a panel shows each pose, a live view of the hand, and a
-// gauge with the target zone. The controls are frozen meanwhile so practice pinches don't move anything.
+// Guided calibration (logic in calibration.js): distance, pinch, open, twist. A panel shows each pose, a live view of
+// the hand, and a gauge with the target zone. The controls are frozen meanwhile so practice moves don't change anything.
 const cp = {
   panel: $('calibPanel'),
   step: $('cpStep'),
   title: $('cpTitle'),
-  pinchCard: $('cpPinchCard'),
-  openCard: $('cpOpenCard'),
   hand: $('cpHand'),
   zone: $('cpZone'),
   marks: $('cpMarks'),
   marker: $('cpMarker'),
+  endL: $('cpEndL'),
+  endR: $('cpEndR'),
   reading: $('cpReading'),
   fill: $('cpFill'),
   msg: $('cpMsg'),
@@ -173,17 +186,27 @@ const cp = {
 };
 const cpCtx = cp.hand.getContext('2d');
 let calib = null;
-const pct = (v) => `${Math.min(100, Math.max(0, v * 100))}%`;
+const deg = (rad) => `${Math.abs((rad * 180) / Math.PI).toFixed(0)}°`;
 const CP_TITLES = {
+  distance: 'Hold your hands where you will play, about 30–40 cm from the camera',
   closed: 'Pinch: touch your thumb and index fingertips together',
   open: 'Open: spread your thumb and index finger wide apart',
-  done: 'Pinch calibrated',
+  twist: 'Twist: keep pinching and turn your hand left and right, as far as is comfortable',
+  done: 'Calibrated',
   failed: 'That did not work, try again',
+};
+// What the gauge shows in each step: its range, the target zone, and the labels at both ends.
+const PINCH_ENDS = ['0 = fingertips touching', '1 = wide apart'];
+const GAUGES = {
+  distance: { lo: 15, hi: 70, zone: () => [NEAR_CM, FAR_CM], ends: ['15 cm (too close)', '70 cm (far)'] },
+  closed: { lo: 0, hi: 1, zone: () => [0, CLOSED_ZONE_MAX], ends: PINCH_ENDS },
+  open: { lo: 0, hi: 1, zone: () => [OPEN_ZONE_MIN, 1], ends: PINCH_ENDS },
+  twist: { lo: -1.6, hi: 1.6, zone: (c) => (c.range ? [c.range.min, c.range.max] : null), ends: ['◄ turn left', 'turn right ►'] },
 };
 
 function openCalibration() {
   if (!audio) return;
-  calib = new PinchCalibration();
+  calib = new Calibration();
   mapper.update([], performance.now() / 1000, { w: stage.w, h: stage.h }); // let go of anything held
   cp.panel.hidden = false;
   cp.done.hidden = true;
@@ -198,42 +221,71 @@ function closeCalibration() {
 function stepCalibration(now, detected) {
   if (!detected || calib.phase === 'done' || calib.phase === 'failed') return; // no new frame, or finished
   const infos = detected.landmarks.map((lm, i) => analyzeHand(lm, stage.w, stage.h, mapper.margin, detected.world[i]));
-  calib.update(infos.map((i) => i.pinchRatio), now / 1000);
-  if (calib.phase === 'done') {
-    const { on } = calib.result;
-    mapper.pinchOn = on;
-    pinch.value = on;
-    localStorage.setItem('pinchOn', String(on));
-    showPinch();
-  }
+  calib.update(infos.map((i) => ({ pinch: i.pinchRatio, reach: i.reach, roll: i.roll })), now / 1000);
+  if (calib.phase === 'done') applyCalibration(calib.result);
   renderCalibration(infos);
+}
+
+// Use and remember the calibrated values.
+function applyCalibration(r) {
+  mapper.pinchOn = r.on;
+  pinch.value = r.on;
+  showPinch();
+  mapper.setReference(r.refReach);
+  mapper.knobSweep = r.sweep;
+  localStorage.setItem('pinchOn', String(r.on));
+  localStorage.setItem('refReach', String(r.refReach));
+  localStorage.setItem('knobSweep', String(r.sweep));
 }
 
 function renderCalibration(infos) {
   const ph = calib.phase;
-  cp.step.textContent = calib.step ? `Step ${calib.step} of 2` : ph === 'done' ? 'Finished' : 'Calibration failed';
+  const finished = ph === 'done' || ph === 'failed';
+  cp.step.textContent = finished ? (ph === 'done' ? 'Finished' : 'Calibration failed') : `Step ${calib.step} of ${calib.steps.length}`;
   cp.title.textContent = CP_TITLES[ph];
-  cp.pinchCard.classList.toggle('active', ph === 'closed');
-  cp.openCard.classList.toggle('active', ph === 'open');
+  for (const name of calib.steps) $(`cpCard-${name}`).classList.toggle('active', ph === name);
 
   // gauge: target zone for this step, live marker, and (when finished) where your readings and thresholds landed
-  const zone = ph === 'closed' ? [0, CLOSED_ZONE_MAX] : ph === 'open' ? [OPEN_ZONE_MIN, 1] : null;
+  const g = GAUGES[ph] ?? GAUGES.closed;
+  const at = (v) => `${Math.min(100, Math.max(0, ((v - g.lo) / (g.hi - g.lo)) * 100))}%`;
+  const zone = finished ? null : g.zone(calib);
   cp.zone.hidden = !zone;
   if (zone) {
-    cp.zone.style.left = pct(zone[0]);
-    cp.zone.style.width = pct(zone[1] - zone[0]);
+    cp.zone.style.left = at(zone[0]);
+    cp.zone.style.width = `${parseFloat(at(zone[1])) - parseFloat(at(zone[0]))}%`;
   }
-  cp.marker.hidden = calib.reading === null || !zone;
-  cp.marker.style.left = pct(calib.reading ?? 0);
+  const value = ph === 'distance' ? (calib.reading === null ? null : mapper.distanceCm(calib.reading)) : calib.reading;
+  cp.marker.hidden = value === null || finished;
+  cp.marker.style.left = at(value ?? g.lo);
   cp.marker.classList.toggle('ok', calib.inZone);
-  cp.reading.textContent = calib.reading === null ? 'no hand in view' : `reading ${calib.reading.toFixed(2)}`;
-  cp.fill.style.width = pct(calib.progress);
-  cp.msg.textContent =
-    ph === 'done'
-      ? `Your pinched fingers read about ${calib.result.closed.toFixed(2)} and open fingers about ${calib.result.open.toFixed(2)}. A grab now starts below ${mapper.pinchOn.toFixed(2)} and lets go above ${mapper.pinchOff.toFixed(2)}.`
-      : calib.message;
-  cp.done.hidden = ph !== 'done' && ph !== 'failed';
+  cp.endL.textContent = g.ends[0];
+  cp.endR.textContent = g.ends[1];
+  cp.reading.textContent =
+    finished || value === null
+      ? value === null && !finished ? 'no hand in view' : ''
+      : ph === 'distance'
+        ? `about ${value.toFixed(0)} cm (an estimate from your hand's size)`
+        : ph === 'twist'
+          ? `turned ${deg(value)} ${value < 0 ? 'left' : 'right'}, covered ${calib.range ? deg(calib.range.max - calib.range.min) : '0°'} so far (need ${deg(TWIST_TARGET)})`
+          : `reading ${value.toFixed(2)}`;
+  cp.fill.style.width = `${calib.progress * 100}%`;
+  if (ph === 'done') {
+    const r = calib.result;
+    const near = mapper.distanceCm(mapper.maxReach).toFixed(0);
+    const far = mapper.distanceCm(mapper.minReach).toFixed(0);
+    cp.msg.textContent =
+      `Hands act on a flat zone from about ${near} to ${far} cm (an estimate): farther turns grey, closer turns red. ` +
+      `A grab starts when your pinch reads below ${mapper.pinchOn.toFixed(2)} and lets go above ${mapper.pinchOff.toFixed(2)}. ` +
+      `A knob sweeps its full range over ${deg(mapper.knobSweep)} of hand twist.`;
+  } else {
+    cp.msg.textContent = calib.message;
+  }
+  cp.done.hidden = !finished;
   cp.done.textContent = ph === 'failed' ? 'Close' : 'Done';
+  $('cpCancel').textContent = finished ? 'Close' : 'Cancel (Esc)';
+  // after finishing, show where the pinched / open readings and the grab / release thresholds landed on the 0..1 gauge
+  const pinchScale = GAUGES.closed;
+  const atP = (v) => `${Math.min(100, Math.max(0, (v / (pinchScale.hi - pinchScale.lo)) * 100))}%`;
   cp.marks.innerHTML =
     ph === 'done'
       ? [
@@ -242,14 +294,18 @@ function renderCalibration(infos) {
           [mapper.pinchOn, '#4cff8a', 'grab below'],
           [mapper.pinchOff, '#ff6b6b', 'release above'],
         ]
-          .map(([v, c, label]) => `<div class="cp-mark" style="left:${pct(v)};background:${c}"><span style="color:${c}">${label}</span></div>`)
+          .map(([v, c, label]) => `<div class="cp-mark" style="left:${atP(v)};background:${c}"><span style="color:${c}">${label}</span></div>`)
           .join('')
       : '';
+  if (ph === 'done') {
+    cp.endL.textContent = PINCH_ENDS[0];
+    cp.endR.textContent = PINCH_ENDS[1];
+  }
   drawCalibHand(infos);
 }
 
-// Live skeleton of the hand that is being measured, with the thumb and index tips joined by a line that turns
-// green when the reading is where this step wants it.
+// Live skeleton of the hand being measured, with the thumb and index tips joined by a line that turns green when
+// the reading is where this step wants it.
 function drawCalibHand(infos) {
   const g = cpCtx;
   const W = cp.hand.width;
@@ -263,8 +319,8 @@ function drawCalibHand(infos) {
     g.fillText('No hand in view', W / 2, H / 2);
     return;
   }
-  const wantMin = calib.phase === 'closed';
-  const best = infos.reduce((a, b) => ((wantMin ? b.pinchRatio < a.pinchRatio : b.pinchRatio > a.pinchRatio) ? b : a));
+  const wantOpen = calib.phase === 'open';
+  const best = infos.reduce((a, b) => ((wantOpen ? b.pinchRatio > a.pinchRatio : b.pinchRatio < a.pinchRatio) ? b : a));
   const aspect = (video.videoWidth || 16) / (video.videoHeight || 9);
   const pts = best.lm.map((p) => ({ x: (1 - p.x) * aspect, y: p.y }));
   const xs = pts.map((p) => p.x);
@@ -306,6 +362,14 @@ addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && calib) closeCalibration();
 });
 
+// remembered calibration
+const saved = (key) => {
+  const v = Number(localStorage.getItem(key));
+  return v > 0 ? v : null;
+};
+if (saved('refReach')) mapper.setReference(saved('refReach'));
+if (saved('knobSweep')) mapper.knobSweep = saved('knobSweep');
+
 const hints = $('hints');
 hints.checked = localStorage.getItem('hints') !== '0';
 stage.hints = hints.checked;
@@ -314,19 +378,8 @@ hints.addEventListener('change', () => {
   localStorage.setItem('hints', hints.checked ? '1' : '0');
 });
 
-const reach = $('reach');
-const savedReach = Number(localStorage.getItem('reach'));
-if (savedReach > 0) mapper.minReach = savedReach;
-reach.value = mapper.minReach;
-const showReach = () => ($('reachVal').textContent = `${(mapper.minReach * 100).toFixed(0)}%`);
-showReach();
-reach.addEventListener('input', () => {
-  mapper.minReach = Number(reach.value);
-  localStorage.setItem('reach', reach.value);
-  showReach();
-});
-
 $('start').addEventListener('click', start);
+$('menuBtn').addEventListener('click', () => $('controls').classList.toggle('open'));
 [0, 1].forEach((i) => {
   $(`play${i}`).addEventListener('click', () => togglePlay(i));
   $(`file${i}`).addEventListener('change', async (e) => {

@@ -36,8 +36,16 @@ const TRACK_KEEP_S = 0.2;
 // The screen shows only the central part of the camera frame: `margin` is the fraction of the frame cut from
 // each side (the camera watches 1 / (1 - 2 * margin) times the screen's width and height). A hand at the screen's edge is then still well inside what the camera sees, so it isn't clipped.
 export const DEFAULT_MARGIN = 0.2;
-export const DEFAULT_MIN_REACH = 0.12; // hand size as a fraction of view height below which a hand is too far
-export const DEFAULT_MAX_REACH = 0.45; // above this the hand is too close (fills the frame, landmarks unreliable)
+// Hands act on a flat "touch plane" about 30-40 cm from the camera: farther than FAR_CM turns a hand grey, closer
+// than NEAR_CM turns it red, and out-of-range hands are ignored. Distance is judged from the hand's apparent size
+// ("reach": palm size as a fraction of the camera frame height). Calibration records the user's own comfortable
+// reach, and the band is centred there: FAR_CM / REF_CM of it on the far side, NEAR_CM / REF_CM on the near side.
+export const NEAR_CM = 30;
+export const FAR_CM = 40;
+export const REF_CM = 35; // the middle of the band
+export const DEFAULT_REF_REACH = 0.345; // reach at REF_CM for a typical webcam (about 45 deg vertical view) and hand
+export const DEFAULT_MIN_REACH = (DEFAULT_REF_REACH * REF_CM) / FAR_CM; // hand size below which a hand is too far
+export const DEFAULT_MAX_REACH = (DEFAULT_REF_REACH * REF_CM) / NEAR_CM; // above this it is too close
 const REACH_RELEASE = 0.85; // hysteresis: an engaged hand stays engaged until 15% past either threshold
 const REACH_SMOOTH_S = 0.1;
 const KNOB_SWEEP = 1.7; // radians (~100 deg) of hand twist for a knob's full range: a comfortable wrist turn
@@ -66,8 +74,10 @@ const KNOB_ROWS = { trim: 0.085, hi: 0.195, mid: 0.305, lo: 0.415, color: 0.535 
 const CH_U = [0.18, 0.57]; // channel column centres, as a fraction of the panel width
 
 export function layout(w, h) {
+  // One all-in-one device: a single chassis holding deck A | mixer | deck B side by side with no gaps. The mixer is
+  // kept as narrow as its controls allow, and the decks (and their records) get the width that frees up.
   const ph = h * 0.94;
-  const pw = Math.min(w * 0.38, ph * 0.72);
+  const pw = Math.min(w * 0.36, ph * 0.62);
   const px0 = (w - pw) / 2;
   const py0 = h * 0.03;
   const P = (u, v) => ({ x: px0 + u * pw, y: py0 + v * ph });
@@ -78,12 +88,14 @@ export function layout(w, h) {
   };
 
   const edge = w * 0.012;
-  const regionW = px0 - edge * 2;
-  const r = Math.min((regionW / 2) * 0.86, h * 0.28); // leaves room for the chrome ring inside the chassis
+  const chassis = { x0: edge, x1: w - edge, y0: h * 0.015, y1: h * 0.985 };
+  const sectionW = px0 - chassis.x0;
+  const r = Math.min((sectionW / 2) * 0.86, h * 0.28); // leaves room for the chrome ring inside the section
   const decks = [0, 1].map((i) => {
-    const cx = i === 0 ? edge + regionW / 2 : w - edge - regionW / 2;
+    const section = i === 0 ? { x0: chassis.x0, x1: px0 } : { x0: px0 + pw, x1: chassis.x1 };
+    const cx = (section.x0 + section.x1) / 2;
     return {
-      chassis: { x0: cx - regionW / 2, x1: cx + regionW / 2, y0: h * 0.015, y1: h * 0.985 },
+      section,
       platter: { cx, cy: h * 0.47, r },
       // horizontal tempo slider centred above the platter: left = slower, right = faster
       tempo: { x0: cx - r, x1: cx + r, y0: h * 0.045, y1: h * 0.105 },
@@ -92,7 +104,7 @@ export function layout(w, h) {
     };
   });
 
-  const knobR = pw * 0.043;
+  const knobR = Math.min(pw * 0.056, h * 0.031); // about 22 px at 720p, whatever the mixer's width
   const knobs = [];
   CH_U.forEach((u, ch) => {
     for (const [key, v] of Object.entries(KNOB_ROWS)) {
@@ -103,8 +115,9 @@ export function layout(w, h) {
   const master = P(0.84, 0.14);
   knobs.push({ ch: -1, key: 'master', cx: master.x, cy: master.y, r: knobR * 1.1 });
 
-  const fw = pw * 0.04;
+  const fw = Math.min(pw * 0.05, h * 0.028);
   return {
+    chassis,
     decks,
     mixer: {
       panel: rect(0, 0, 1, 1),
@@ -254,7 +267,7 @@ function hitScore(ctl, pt, pad) {
 }
 
 export class GestureMapper {
-  constructor({ margin = DEFAULT_MARGIN, pinchOn = DEFAULT_PINCH_ON, confirmFrames = DEFAULT_CONFIRM_FRAMES } = {}) {
+  constructor({ margin = DEFAULT_MARGIN, pinchOn = DEFAULT_PINCH_ON, confirmFrames = DEFAULT_CONFIRM_FRAMES, refReach = DEFAULT_REF_REACH } = {}) {
     this.margin = margin;
     this.pinchOn = pinchOn;
     this.confirmFrames = confirmFrames;
@@ -262,12 +275,25 @@ export class GestureMapper {
     this.pitch = [0, 0];
     this.jogRate = [0, 0];
     this.mixer = defaultMixer();
-    this.minReach = DEFAULT_MIN_REACH;
-    this.maxReach = DEFAULT_MAX_REACH;
+    this.setReference(refReach);
+    this.knobSweep = KNOB_SWEEP;
     this._trackId = 0;
     this.tracks = []; // per-hand smoothed aim point + last open-hand aim
     this._size = '';
     this._controls = [];
+  }
+
+  // Centre the 30-40 cm band on the hand size (reach) the user finds most comfortable.
+  setReference(refReach) {
+    this.refReach = refReach;
+    this.minReach = (refReach * REF_CM) / FAR_CM;
+    this.maxReach = (refReach * REF_CM) / NEAR_CM;
+  }
+
+  // Estimated distance in cm from a hand's reach, for a typical webcam and hand (an estimate: it only reads
+  // right if the camera's field of view and the hand are typical).
+  distanceCm(reach) {
+    return (REF_CM * DEFAULT_REF_REACH) / reach;
   }
 
   get pinchOff() {
@@ -429,7 +455,7 @@ export class GestureMapper {
 
   // One line saying what this hand is doing or why nothing is happening (shown next to its cursor).
   _status(info) {
-    if (!info.active) return info.zone === 'near' ? 'too close' : 'move closer';
+    if (!info.active) return `${info.zone === 'near' ? 'too close' : 'move closer'} (${info.cm.toFixed(0)} cm)`;
     const held = this.grabs.find((g) => g.track === info.track);
     if (held) return `holding ${controlName(held.ctl.id)}`;
     const name = info.track.armed ? controlName(info.track.armed.id) : null;
@@ -470,6 +496,7 @@ export class GestureMapper {
       info.active = tr.engaged;
       info.holdOk = tr.reach > this.minReach * HOLD_REACH[0] && tr.reach < this.maxReach * HOLD_REACH[1];
       info.zone = tr.engaged ? 'ok' : tr.reach <= lo ? 'far' : 'near';
+      info.cm = this.distanceCm(tr.reach);
       tr.seen = t;
       info.track = tr;
       next.push(tr);
@@ -603,7 +630,7 @@ export class GestureMapper {
         g.rollPrev = info.roll;
         const f = g.fr.filter(g.theta, t);
         // incremental, so a knob pinned at its end stop reverses as soon as you twist back
-        this._setKnob(c, clamp(this._knob(c) + (f - g.fPrev) / KNOB_SWEEP, 0, 1));
+        this._setKnob(c, clamp(this._knob(c) + (f - g.fPrev) / this.knobSweep, 0, 1));
         g.fPrev = f;
         break;
       }

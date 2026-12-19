@@ -124,6 +124,7 @@ function peakDb({ analyser, buf }) {
 
 export async function createAudio() {
   const ctx = new AudioContext({ latencyHint: 'interactive' });
+  ctx.resume(); // iOS starts contexts suspended; resuming right here, inside the Start tap, is what lets sound play
   await ctx.audioWorklet.addModule(new URL('./deck-worklet.js', import.meta.url));
   const mixer = new Mixer(ctx);
   const decks = mixer.channels.map((ch) => new Deck(ctx, ch.input));
