@@ -1,0 +1,9 @@
+{
+  "name": "airdeck",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "npx --yes serve -l 5173 .",
+    "test": "node --test \"test/*.test.mjs\""
+  }
+}
