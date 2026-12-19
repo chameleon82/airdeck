@@ -47,12 +47,35 @@ const text = (g, str, x, y, px, { color = 'rgba(232,234,238,0.82)', align = 'cen
 // knob angle for a 0..1 value: -135deg .. +135deg measured from straight down, canvas radians
 export const knobAngle = (v) => Math.PI * 0.75 + v * Math.PI * 1.5;
 
+// Blurred shadows are the most expensive thing drawn every frame; a phone's CPU-rasterised canvas spends tens of
+// milliseconds on them. In "lite" mode the animated parts skip them (the static artwork keeps its shadows: it is
+// drawn once per resize).
+let lite = false;
+export function setLite(on) {
+  lite = on;
+}
+export const isLite = () => lite;
+function shadow(g, color, blur, offsetY = 0) {
+  if (lite) return;
+  g.shadowColor = color;
+  g.shadowBlur = blur;
+  g.shadowOffsetY = offsetY;
+}
+
 function glow(g, kind, drawPath) {
   if (!kind) return;
   g.save();
-  g.shadowColor = GLOW[kind];
-  g.shadowBlur = 12;
   g.strokeStyle = GLOW[kind];
+  if (lite) {
+    // no blur: a wide faint stroke under a crisp one reads as a glow
+    g.globalAlpha = 0.3;
+    g.lineWidth = 7;
+    drawPath();
+    g.stroke();
+    g.globalAlpha = 1;
+  } else {
+    shadow(g, GLOW[kind], 12);
+  }
   g.lineWidth = 2.5;
   drawPath();
   g.stroke();
@@ -350,9 +373,7 @@ export function drawKnob(g, k, value, { style = 'dark', highlight = null } = {})
 // Fader/crossfader/tempo cap. `vertical` = travels up/down (channel fader).
 export function drawCap(g, x, y, w, h, vertical, highlight = null) {
   g.save();
-  g.shadowColor = 'rgba(0,0,0,0.75)';
-  g.shadowBlur = 7;
-  g.shadowOffsetY = 3;
+  shadow(g, 'rgba(0,0,0,0.75)', 7, 3);
   rr(g, x - w / 2, y - h / 2, w, h, 3);
   g.fillStyle = vertical
     ? lin(g, x - w / 2, 0, x + w / 2, 0, [[0, '#5a5d65'], [0.12, '#35373d'], [0.5, '#1b1c20'], [0.88, '#35373d'], [1, '#5a5d65']])
@@ -386,10 +407,7 @@ export function drawStartStop(g, rect, { on, pressed = false, highlight = null }
   const R = ((rect.x1 - rect.x0) / 2) * 0.8;
 
   g.save();
-  if (on) {
-    g.shadowColor = '#3da5ff';
-    g.shadowBlur = R * 0.9;
-  }
+  if (on) shadow(g, '#3da5ff', R * 0.9);
   circ(g, cx, cy, R * 1.1);
   g.strokeStyle = on ? '#8fd6ff' : '#18232e';
   g.lineWidth = R * 0.17;
@@ -423,9 +441,7 @@ export function drawKey(g, rect, label, { on, highlight = null }) {
   const w = rect.x1 - rect.x0;
   const h = rect.y1 - rect.y0;
   g.save();
-  g.shadowColor = 'rgba(0,0,0,0.7)';
-  g.shadowBlur = 5;
-  g.shadowOffsetY = 2;
+  shadow(g, 'rgba(0,0,0,0.7)', 5, 2);
   rr(g, rect.x0, rect.y0, w, h, 5);
   g.fillStyle = lin(g, 0, rect.y0, 0, rect.y1, [[0, '#4a4d54'], [0.5, '#2d2f35'], [1, '#202227']]);
   g.fill();
@@ -437,10 +453,7 @@ export function drawKey(g, rect, label, { on, highlight = null }) {
 
   const led = Math.min(h * 0.18, 4.5);
   g.save();
-  if (on) {
-    g.shadowColor = '#ff9a2e';
-    g.shadowBlur = 9;
-  }
+  if (on) shadow(g, '#ff9a2e', 9);
   circ(g, rect.x0 + w * 0.5, rect.y0 + h * 0.27, led);
   g.fillStyle = on ? '#ffb347' : '#3a2a14';
   g.fill();
@@ -461,10 +474,7 @@ export function drawMeter(g, m, lit) {
       const color = s >= 10 ? '#ff4040' : s >= 8 ? '#ffa030' : '#4cff8a';
       const on = s < lit[c];
       g.save();
-      if (on) {
-        g.shadowColor = color;
-        g.shadowBlur = 5;
-      }
+      if (on) shadow(g, color, 5);
       g.fillStyle = color;
       g.globalAlpha = on ? 1 : 0.13;
       g.fillRect(x, m.y1 - (s + 1) * segH + 1, colW, Math.max(1, segH - 2));

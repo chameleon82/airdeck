@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { layout } from './gestures.js';
 import { HAND_CONNECTIONS } from './hands.js';
 import { meterSegments } from './mixer.js';
-import { drawBackground, drawKnob, drawCap, drawStartStop, drawKey, drawMeter } from './skin.js';
+import { drawBackground, drawKnob, drawCap, drawStartStop, drawKey, drawMeter, setLite, isLite } from './skin.js';
 
 function makePlatterTexture() {
   const size = 1024;
@@ -96,12 +96,25 @@ export class Stage {
     this.w = 1;
     this.h = 1;
     this.hints = true; // per-hand status text next to the cursor
+    this.dprCap = 2;
+    this.overlayEvery = 0; // ms between redraws of the animated overlay (0 = every frame)
+    this._lastOverlay = 0;
+  }
+
+  // 'high' = full detail. 'low' = for phones: lower resolution canvases, no blurred shadows in the animated parts,
+  // and the overlay redrawn at most about 30 times a second (the WebGL records still turn every frame).
+  setQuality(mode) {
+    const low = mode === 'low';
+    this.dprCap = low ? 1 : 2;
+    this.overlayEvery = low ? 33 : 0;
+    setLite(low);
+    if (this.w > 1) this.resize(this.w, this.h); // new canvas sizes, and the static art is redrawn
   }
 
   resize(w, h) {
     this.w = w;
     this.h = h;
-    const dpr = Math.min(devicePixelRatio, 2);
+    const dpr = Math.min(devicePixelRatio, this.dprCap);
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h, false);
     for (const [canvas, ctx] of [[this.bg, this.bgCtx], [this.overlay, this.g]]) {
@@ -126,7 +139,11 @@ export class Stage {
   render({ angles, state, playing, levels }) {
     this.platters.forEach((p, i) => (p.rotation.z = -angles[i])); // clockwise on screen
     this.renderer.render(this.scene, this.camera);
-    this._drawOverlay(state, playing, levels);
+    const now = performance.now();
+    if (now - this._lastOverlay >= this.overlayEvery) {
+      this._lastOverlay = now;
+      this._drawOverlay(state, playing, levels);
+    }
   }
 
   _drawOverlay(state, playing, levels) {
@@ -163,8 +180,10 @@ export class Stage {
       if (state?.grabbed[i]) {
         g.strokeStyle = ACTIVE;
         g.lineWidth = 3;
-        g.shadowColor = ACTIVE;
-        g.shadowBlur = 10;
+        if (!isLite()) {
+          g.shadowColor = ACTIVE;
+          g.shadowBlur = 10;
+        }
         g.beginPath();
         g.arc(cx, cy, r * 1.04, 0, Math.PI * 2);
         g.stroke();

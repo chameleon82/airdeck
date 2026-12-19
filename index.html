@@ -176,6 +176,7 @@
     <label>Load B<input id="file1" type="file" accept="audio/*" /></label>
     <label class="reach" title="Show what each hand is doing, or why a grab is not happening"><input id="hints" type="checkbox" /> Hints</label>
     <label class="reach" title="Which engine runs the hand model. Auto = CPU on phones, GPU elsewhere. If hands never appear, try the other one.">Detector <select id="delegate"><option value="auto">Auto</option><option value="gpu">GPU</option><option value="cpu">CPU</option></select></label>
+    <label class="reach" title="Picture quality. Auto = low on phones (faster). Low draws at lower resolution without blurred glows.">Quality <select id="quality"><option value="auto">Auto</option><option value="high">High</option><option value="low">Low</option></select></label>
     <button id="calib" title="Record your own closed and open pinch to set the Pinch threshold">Calibrate pinch</button>
     <label class="reach" title="How close thumb and index must be to count as a pinch. Lower = stricter.">Pinch <input id="pinch" type="range" min="0.1" max="0.45" step="0.01" /> <span id="pinchVal"></span></label>
     <label class="reach"><input id="showCam" type="checkbox" /> Camera view</label>

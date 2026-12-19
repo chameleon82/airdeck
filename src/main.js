@@ -18,6 +18,9 @@ let audio = null;
 let state = null;
 let fps = 0;
 let lastDetect = 0;
+let drawMs = 0; // average time spent drawing a frame
+let loopFps = 0; // frames drawn per second (the cam figure below is detections per second)
+let lastLoop = 0;
 
 function fit() {
   const vw = video.videoWidth || 1280;
@@ -64,6 +67,7 @@ async function start() {
   $('controls').hidden = false;
   $('menuBtn').hidden = false;
   fit();
+  applyQuality();
   addEventListener('resize', fit);
   addEventListener('orientationchange', () => setTimeout(fit, 300)); // phones report the new size a moment late
   togglePlay(0);
@@ -87,6 +91,7 @@ function loop(now) {
     mixer.apply(state.mixer);
   }
 
+  const drawStart = performance.now();
   if (!inset.hidden) drawInset();
   stage.render({
     angles: decks.map((d) => d.angle),
@@ -94,13 +99,16 @@ function loop(now) {
     playing: decks.map((d) => d.playing),
     levels: mixer.levels(),
   });
+  drawMs += 0.1 * (performance.now() - drawStart - drawMs);
+  loopFps += 0.1 * (1000 / Math.max(now - lastLoop, 1) - loopFps);
+  lastLoop = now;
 
   const reaches = (state?.hands ?? []).map((hd) => `${hd.cm.toFixed(0)}cm`).join('/');
   const pinches = (state?.hands ?? []).map((hd) => hd.pinchRatio.toFixed(2)).join('/');
   const idle = tracker.landmarker && tracker.stats.lastAt && now - tracker.stats.lastAt > 2000;
   const warn = tracker.error ? ` · ⚠ ${tracker.error}` : idle ? ' · ⚠ no camera frames reaching the detector' : !tracker.stats.frames ? ' · waiting for the first frame…' : '';
   hud.textContent =
-    `${tracker.delegate ?? '…'} f${tracker.stats.frames}/h${tracker.stats.withHands} · cam ${fps.toFixed(0)} fps · infer ${tracker.inferMs.toFixed(0)} ms · dist ${reaches || '-'} · pinch ${pinches || '-'} (on <${mapper.pinchOn.toFixed(2)}) · ` +
+    `${tracker.delegate ?? '…'} f${tracker.stats.frames}/h${tracker.stats.withHands} · cam ${fps.toFixed(0)} fps · infer ${tracker.inferMs.toFixed(0)} ms · draw ${drawMs.toFixed(0)} ms @${loopFps.toFixed(0)} fps · dist ${reaches || '-'} · pinch ${pinches || '-'} (on <${mapper.pinchOn.toFixed(2)}) · ` +
     decks
       .map((d, i) => `${'AB'[i]} ${d.rate.toFixed(2)}x ${((state?.pitch[i] ?? 0) * 100).toFixed(1)}%${state?.grabbed[i] ? ' GRAB' : ''}`)
       .join(' · ') + warn;
@@ -378,6 +386,15 @@ delegateSel.value = localStorage.getItem('delegate') ?? 'auto';
 delegateSel.addEventListener('change', () => {
   localStorage.setItem('delegate', delegateSel.value);
   tracker.setDelegate(delegateSel.value).catch((err) => console.error(err));
+});
+
+// Quality: 'auto' = low on phones (coarse pointer), high elsewhere. Low trades sharpness for speed.
+const qualitySel = $('quality');
+qualitySel.value = localStorage.getItem('quality') ?? 'auto';
+const applyQuality = () => stage.setQuality(qualitySel.value === 'auto' ? (coarse ? 'low' : 'high') : qualitySel.value);
+qualitySel.addEventListener('change', () => {
+  localStorage.setItem('quality', qualitySel.value);
+  applyQuality();
 });
 
 const hints = $('hints');
