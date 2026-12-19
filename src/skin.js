@@ -233,12 +233,11 @@ function mixerPanel(g, L, u) {
   // section dividers and the sound-colour band
   g.strokeStyle = 'rgba(255,255,255,0.13)';
   g.lineWidth = 1.2 * u;
-  line(g, X(0.735), Y(0.05), X(0.735), Y(0.6)); // master section
   rr(g, X(0.03), Y(0.48), pw * 0.94, ph * 0.1, 6 * u);
   g.fillStyle = 'rgba(255,255,255,0.045)';
   g.fill();
-  text(g, 'SOUND COLOR', X(0.375), Y(0.51), 7.5 * u, { color: 'rgba(255,255,255,0.6)', spacing: 1 });
-  text(g, 'FILTER', X(0.375), Y(0.55), 7.5 * u, { color: 'rgba(255,255,255,0.6)', spacing: 1.5 });
+  text(g, 'SOUND COLOR', X(0.5), Y(0.51), 7.5 * u, { color: 'rgba(255,255,255,0.6)', spacing: 1 });
+  text(g, 'FILTER', X(0.5), Y(0.55), 7.5 * u, { color: 'rgba(255,255,255,0.6)', spacing: 1.5 });
 
   // knob scales and labels
   for (const k of M.knobs) {
@@ -278,8 +277,8 @@ function mixerPanel(g, L, u) {
     g.fillStyle = 'rgba(0,0,0,0.5)';
     g.fill();
   }
-  text(g, 'CROSS F. CURVE', X(0.375), M.curve.y0 - 11 * u, 6.8 * u, { color: 'rgba(255,255,255,0.6)', spacing: 0.4 });
-  text(g, 'CROSS F. DIRECTION', X(0.375), M.reverse.y0 - 11 * u, 6.8 * u, { color: 'rgba(255,255,255,0.6)', spacing: 0.4 });
+  text(g, 'CROSS F. CURVE', X(0.5), M.curve.y0 - 11 * u, 6.8 * u, { color: 'rgba(255,255,255,0.6)', spacing: 0.4 });
+  text(g, 'CROSS F. DIRECTION', X(0.5), M.reverse.y0 - 11 * u, 6.8 * u, { color: 'rgba(255,255,255,0.6)', spacing: 0.4 });
 
   // crossfader
   const x = M.xfader;
@@ -287,13 +286,12 @@ function mixerPanel(g, L, u) {
   hSlot(g, x.x0, x.x1, yc, u, { ticks: 10, major: 5, tickGap: (x.y1 - x.y0) / 2 + 2 * u, tickLen: 4 * u });
   text(g, 'A', x.x0 - 16 * u, yc, 13 * u, { weight: '700' });
   text(g, 'B', x.x1 + 16 * u, yc, 13 * u, { weight: '700' });
-  text(g, 'AIRDECK', X(0.84), Y(0.74), 17 * u, { weight: '800', color: 'rgba(255,255,255,0.8)', spacing: 2 });
-  text(g, '2 CHANNEL DJ MIXER', X(0.84), Y(0.775), 6.5 * u, { color: 'rgba(255,255,255,0.45)', spacing: 1.2 });
+  text(g, 'AIRDECK', X(0.5), Y(0.868), 12 * u, { weight: '800', color: 'rgba(255,255,255,0.8)', spacing: 2 });
 }
 
 // ---------------------------------------------------------------- dynamic parts
 
-// Rotary knob. `style`: 'silver' (trim, master), 'dark' (EQ), 'color' (filter, blue indicator).
+// Rotary knob. `style`: 'silver' (trim), 'dark' (EQ), 'color' (filter, blue indicator).
 export function drawKnob(g, k, value, { style = 'dark', highlight = null } = {}) {
   const { cx, cy, r } = k;
   const a = knobAngle(value);
@@ -451,7 +449,7 @@ export function drawKey(g, rect, label, { on, highlight = null }) {
   glow(g, highlight, () => rr(g, rect.x0 - 2, rect.y0 - 2, w + 4, h + 4, 7));
 }
 
-// LED level meter: three columns (CH1, MASTER, CH2), `lit` = number of lit segments of 12 for each.
+// LED level meter: three columns (channel 1, output, channel 2), `lit` = number of lit segments of 12 for each.
 export function drawMeter(g, m, lit) {
   const segs = 12;
   const mw = m.x1 - m.x0;

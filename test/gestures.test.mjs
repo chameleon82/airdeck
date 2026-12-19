@@ -284,17 +284,11 @@ test('knobs: a pinned knob reverses immediately when you twist back', () => {
   assert.ok(s.mixer.ch[0].lo < 1, `${s.mixer.ch[0].lo}`);
 });
 
-test('every channel knob exists once per channel, plus master', () => {
+test('every channel has TRIM, HI, MID, LOW and COLOR knobs, and there is no master knob', () => {
   const keys = L.mixer.knobs.map((k) => `${k.ch}${k.key}`);
   for (const ch of [0, 1]) for (const k of ['trim', 'hi', 'mid', 'lo', 'color']) assert.ok(keys.includes(`${ch}${k}`));
-  assert.ok(keys.includes('-1master'));
-});
-
-test('master knob drives mixer.master, not a channel', () => {
-  const k = knobAt(-1, 'master');
-  const mixer = twist(k, 40);
-  assert.ok(mixer.master > 0.7);
-  assert.equal(mixer.ch[0].trim, 0.5);
+  assert.equal(L.mixer.knobs.length, 10);
+  assert.ok(!L.mixer.knobs.some((k) => k.key === 'master' || k.ch < 0));
 });
 
 test('curve and reverse toggle once per pinch', () => {
@@ -796,7 +790,6 @@ test('status text explains what a hand is doing', () => {
   m.update([], 3, view);
   s = m.update([hand(lo.cx, lo.cy)], 4, view);
   assert.equal(s.hands[0].status, 'holding CH1 LO');
-  assert.equal(controlName('knob-1master'), 'MASTER');
   assert.equal(controlName('tempo1'), 'DECK B TEMPO');
   assert.equal(controlName('play0'), 'DECK A START/STOP');
 });
@@ -933,8 +926,8 @@ test('all-in-one device: one chassis, deck | mixer | deck tile it with no gaps',
 test('the mixer is compact and the records are bigger than before the merge', () => {
   const l = layout(1280, 720);
   const mixerW = l.mixer.panel.x1 - l.mixer.panel.x0;
-  assert.ok(mixerW < 0.33 * 1280, `mixer ${mixerW}px wide`);
-  assert.ok(l.decks[0].platter.r > 165, `record radius ${l.decks[0].platter.r}`); // was about 146
+  assert.ok(mixerW < 0.28 * 1280, `mixer ${mixerW}px wide`);
+  assert.ok(l.decks[0].platter.r > 185, `record radius ${l.decks[0].platter.r}`); // was about 146, then 175
   assert.ok(Math.abs(l.decks[0].platter.r - l.decks[1].platter.r) < 1e-9 && Math.abs(l.decks[0].platter.cx + l.decks[1].platter.cx - 1280) < 1e-9, 'symmetric');
 });
 
@@ -947,4 +940,31 @@ test('compact mixer keeps knobs a usable size and clear of each other', () => {
     const [c0, c1] = [l.mixer.knobs.find((k) => k.ch === 0 && k.key === 'lo'), l.mixer.knobs.find((k) => k.ch === 1 && k.key === 'lo')];
     assert.ok(c1.cx - c0.cx > c0.r * 5, 'the two channels do not crowd each other');
   }
+});
+
+test('the mixer is symmetric about its centre line', () => {
+  for (const [w, h] of [[1280, 720], [1920, 1080], [1024, 768], [640, 480]]) {
+    const l = layout(w, h);
+    const p = l.mixer.panel;
+    const mx = (p.x0 + p.x1) / 2;
+    const mirror = (x) => 2 * mx - x;
+    const close = (a, b, what) => assert.ok(Math.abs(a - b) < 1e-6, `${w}x${h} ${what}: ${a} vs ${b}`);
+    for (const key of ['trim', 'hi', 'mid', 'lo', 'color']) {
+      const a = l.mixer.knobs.find((k) => k.ch === 0 && k.key === key);
+      const b = l.mixer.knobs.find((k) => k.ch === 1 && k.key === key);
+      close(mirror(a.cx), b.cx, `${key} knobs`);
+      close(a.cy, b.cy, `${key} rows`);
+    }
+    close(mirror(l.mixer.faders[0].x0), l.mixer.faders[1].x1, 'faders');
+    for (const [name, r] of [['meter', l.mixer.meter], ['crossfader', l.mixer.xfader], ['curve key', l.mixer.curve], ['reverse key', l.mixer.reverse]]) {
+      close((r.x0 + r.x1) / 2, mx, `${name} centred`);
+    }
+    close(l.decks[0].platter.cx + l.decks[1].platter.cx, w, 'records mirrored about the screen centre');
+    close(mx, w / 2, 'mixer centred on screen');
+  }
+});
+
+test('the records got the width the master section freed', () => {
+  const l = layout(1280, 720);
+  assert.ok(l.decks[0].platter.r >= 190, `${l.decks[0].platter.r}`);
 });

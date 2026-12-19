@@ -73,7 +73,7 @@ const ACTIVE = '#4cff8a';
 const HOVER = '#ffd34c';
 const FONT = '"Helvetica Neue", Helvetica, Arial, sans-serif';
 
-const KNOB_STYLE = { trim: 'silver', master: 'silver', color: 'color' };
+const KNOB_STYLE = { trim: 'silver', color: 'color' };
 
 export class Stage {
   // Layers, bottom to top: video, bg (static hardware art), gl (platters), overlay (animated controls + hands)
@@ -141,7 +141,7 @@ export class Stage {
 
     // mixer
     for (const k of L.mixer.knobs) {
-      const v = (k.ch < 0 ? mixer?.[k.key] : mixer?.ch[k.ch][k.key]) ?? (k.key === 'master' ? 0.7 : 0.5);
+      const v = mixer?.ch[k.ch][k.key] ?? 0.5;
       drawKnob(g, k, v, { style: KNOB_STYLE[k.key] ?? 'dark', highlight: mark(`knob${k.ch}${k.key}`) });
     }
     drawMeter(g, L.mixer.meter, [levels?.ch[0], levels?.master, levels?.ch[1]].map((db) => meterSegments(db ?? -90, 12)));

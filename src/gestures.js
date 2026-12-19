@@ -68,16 +68,16 @@ export function controlName(id) {
 }
 
 // Everything is laid out as fractions of the (mirrored) camera view. The mixer mirrors a DJM-250MK2:
-// per channel TRIM / HI / MID / LOW / COLOR knobs and a fader, level meter in the middle,
-// MASTER knob on the right, crossfader along the bottom.
+// per channel TRIM / HI / MID / LOW / COLOR knobs and a fader, mirrored about a centred level meter and
+// crossfader (no master knob: the output level is fixed).
 const KNOB_ROWS = { trim: 0.085, hi: 0.195, mid: 0.305, lo: 0.415, color: 0.535 };
-const CH_U = [0.18, 0.57]; // channel column centres, as a fraction of the panel width
+const CH_U = [0.19, 0.81]; // channel column centres, as a fraction of the panel width: mirrored about the centre line
 
 export function layout(w, h) {
   // One all-in-one device: a single chassis holding deck A | mixer | deck B side by side with no gaps. The mixer is
   // kept as narrow as its controls allow, and the decks (and their records) get the width that frees up.
   const ph = h * 0.94;
-  const pw = Math.min(w * 0.36, ph * 0.62);
+  const pw = Math.min(w * 0.27, ph * 0.5);
   const px0 = (w - pw) / 2;
   const py0 = h * 0.03;
   const P = (u, v) => ({ x: px0 + u * pw, y: py0 + v * ph });
@@ -104,7 +104,7 @@ export function layout(w, h) {
     };
   });
 
-  const knobR = Math.min(pw * 0.056, h * 0.031); // about 22 px at 720p, whatever the mixer's width
+  const knobR = Math.min(pw * 0.066, h * 0.031); // about 22 px at 720p, whatever the mixer's width
   const knobs = [];
   CH_U.forEach((u, ch) => {
     for (const [key, v] of Object.entries(KNOB_ROWS)) {
@@ -112,21 +112,19 @@ export function layout(w, h) {
       knobs.push({ ch, key, cx: p.x, cy: p.y, r: knobR });
     }
   });
-  const master = P(0.84, 0.14);
-  knobs.push({ ch: -1, key: 'master', cx: master.x, cy: master.y, r: knobR * 1.1 });
 
-  const fw = Math.min(pw * 0.05, h * 0.028);
+  const fw = Math.min(pw * 0.06, h * 0.028);
   return {
     chassis,
     decks,
     mixer: {
       panel: rect(0, 0, 1, 1),
       knobs,
-      meter: rect(0.295, 0.07, 0.455, 0.38),
+      meter: rect(0.39, 0.07, 0.61, 0.38),
       faders: CH_U.map((u) => rect(u - fw / pw, 0.65, u + fw / pw, 0.84)),
-      xfader: rect(0.12, 0.915, 0.63, 0.965),
-      curve: rect(0.305, 0.66, 0.445, 0.72),
-      reverse: rect(0.305, 0.76, 0.445, 0.82),
+      xfader: rect(0.19, 0.915, 0.81, 0.965),
+      curve: rect(0.35, 0.66, 0.65, 0.72),
+      reverse: rect(0.35, 0.76, 0.65, 0.82),
     },
   };
 }

@@ -47,7 +47,7 @@ Everything is a **pinch** (thumb + index) on an on-screen control. The layout fo
 | Touch the rim (pointing finger, no pinch) | Drags the record like a finger on the edge: up to −8% the closer to the edge. Lift the finger to let go. |
 | Circle a pointing finger near the centre | Spins the label: clockwise speeds the record up, anticlockwise slows it, up to ±8%. Use it with the tempo slider to match BPM. |
 | Tempo slider (horizontal, above each record) | Pinch and slide, ±8% (right is faster). |
-| Knobs: TRIM, HI, MID, LOW, COLOR (per channel), MASTER | Pinch, then twist your whole hand like turning a real knob (clockwise = up, about 100° for the full range). Moving the hand without twisting does nothing. Let go and re-grab to keep turning. Centre is flat; EQ fully down kills the band. COLOR is a filter: left = low-pass, right = high-pass. |
+| Knobs: TRIM, HI, MID, LOW, COLOR (per channel) | Pinch, then twist your whole hand like turning a real knob (clockwise = up, about 100° for the full range). Moving the hand without twisting does nothing. Let go and re-grab to keep turning. Centre is flat; EQ fully down kills the band. COLOR is a filter: left = low-pass, right = high-pass. |
 | Channel faders, crossfader | Pinch and slide. |
 | SMOOTH/SHARP, REVERSE | Pinch to toggle the crossfader curve and direction. |
 
@@ -61,7 +61,7 @@ Everything is a **pinch** (thumb + index) on an on-screen control. The layout fo
 
 Each hand has one cursor at its aim point: a hollow white ring while the fingers are open, and a solid green dot while pinching. The control under it lights up yellow, so you can see what a pinch will grab. A pinch grabs what the hand was aiming at just before the fingers closed, and when two controls are close the nearer one wins.
 
-The level meter in the middle shows CH1 / MASTER / CH2. Not included from the real mixer: headphone cue and mix, mic, aux, and the sound-colour FX parameter. Keys `1` / `2` toggle play on deck A / B. Each deck has a "Load" button, and both start with a built-in demo track.
+The level meter in the middle shows channel 1, the output and channel 2. The mixer is symmetric about its centre line (channel 1 mirrors channel 2) and has no master knob: the output level is fixed. Not included from the real mixer: master level, headphone cue and mix, mic, aux, and the sound-colour FX parameter. Keys `1` / `2` toggle play on deck A / B. Each deck has a "Load" button, and both start with a built-in demo track.
 
 ## Look
 
