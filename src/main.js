@@ -53,7 +53,7 @@ async function start() {
     status.textContent = 'Rendering demo tracks…';
     audio = await createAudio();
     status.textContent = 'Starting camera + loading hand model…';
-    await tracker.init();
+    await tracker.init(localStorage.getItem('delegate') ?? 'auto');
   } catch (err) {
     console.error(err);
     status.textContent = `Error: ${err.message}`;
@@ -97,11 +97,13 @@ function loop(now) {
 
   const reaches = (state?.hands ?? []).map((hd) => `${hd.cm.toFixed(0)}cm`).join('/');
   const pinches = (state?.hands ?? []).map((hd) => hd.pinchRatio.toFixed(2)).join('/');
+  const idle = tracker.landmarker && tracker.stats.lastAt && now - tracker.stats.lastAt > 2000;
+  const warn = tracker.error ? ` · ⚠ ${tracker.error}` : idle ? ' · ⚠ no camera frames reaching the detector' : !tracker.stats.frames ? ' · waiting for the first frame…' : '';
   hud.textContent =
-    `cam ${fps.toFixed(0)} fps · infer ${tracker.inferMs.toFixed(0)} ms · dist ${reaches || '-'} · pinch ${pinches || '-'} (on <${mapper.pinchOn.toFixed(2)}) · ` +
+    `${tracker.delegate ?? '…'} f${tracker.stats.frames}/h${tracker.stats.withHands} · cam ${fps.toFixed(0)} fps · infer ${tracker.inferMs.toFixed(0)} ms · dist ${reaches || '-'} · pinch ${pinches || '-'} (on <${mapper.pinchOn.toFixed(2)}) · ` +
     decks
       .map((d, i) => `${'AB'[i]} ${d.rate.toFixed(2)}x ${((state?.pitch[i] ?? 0) * 100).toFixed(1)}%${state?.grabbed[i] ? ' GRAB' : ''}`)
-      .join(' · ');
+      .join(' · ') + warn;
 }
 
 // Margin: the screen shows only the central crop of the camera frame (see DEFAULT_MARGIN in gestures.js)
@@ -369,6 +371,14 @@ const saved = (key) => {
 };
 if (saved('refReach')) mapper.setReference(saved('refReach'));
 if (saved('knobSweep')) mapper.knobSweep = saved('knobSweep');
+
+// Detector backend: 'auto' (CPU on phones, GPU elsewhere), or force one. Switching re-creates the model live.
+const delegateSel = $('delegate');
+delegateSel.value = localStorage.getItem('delegate') ?? 'auto';
+delegateSel.addEventListener('change', () => {
+  localStorage.setItem('delegate', delegateSel.value);
+  tracker.setDelegate(delegateSel.value).catch((err) => console.error(err));
+});
 
 const hints = $('hints');
 hints.checked = localStorage.getItem('hints') !== '0';

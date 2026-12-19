@@ -34,6 +34,8 @@ AirDeck works on phones and tablets with a front camera (iOS 14.5+ Safari, Andro
 - Prop it up with the front camera facing you, or lay it flat with the camera up, and keep your hands **30–40 cm** from it. Run Calibrate once.
 - The intro screen scrolls and the Start button stays pinned at the bottom, so it can never end up off-screen.
 - The controls (Play, Load, Hints, Calibrate, sliders) fold behind the round ☰ button at the bottom left, so they don't cover the decks.
+- **If the camera works (Camera view shows you) but no hands appear**, look at the line at the top left. It reads like `CPU f240/h12 · cam 25 fps …`: the detector in use, then frames processed (`f`) and frames in which a hand was found (`h`). `f` not rising means camera frames aren't reaching the detector; `f` rising with `h` stuck at 0 means the detector runs but finds nothing (try the other **Detector** setting in the ☰ menu: GPU and CPU behave differently on some phones). Errors appear there too, after a ⚠.
+- Detection is driven by the browser's per-frame camera callback, not `video.currentTime`, which doesn't advance on every mobile browser. Phones default to the CPU detector (the GPU one is flaky on some Android chips); a GPU detector that keeps throwing is replaced by the CPU one automatically.
 - On phones the camera runs at 640×360 to leave room for the hand model; audio starts from the Start tap, as iOS requires.
 
 ## Gestures
