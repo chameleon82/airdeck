@@ -21,17 +21,22 @@ function fakeLandmarker({ hands = 0, throws = false } = {}) {
   };
 }
 function fakeVideo({ frameCallbacks = true, currentTime = 0 } = {}) {
-  const v = { readyState: 4, currentTime, _cb: null };
+  const v = { readyState: 4, currentTime, videoWidth: 640, videoHeight: 360, _cb: null };
   if (frameCallbacks) v.requestVideoFrameCallback = (cb) => { v._cb = cb; };
   v.newFrame = () => v._cb?.(); // the browser delivering a camera frame
   return v;
 }
 
-test('delegate order: phones default to CPU, desktop tries GPU first, and the user can force either', () => {
-  assert.deepEqual(delegateOrder('auto', true), ['CPU']);
-  assert.deepEqual(delegateOrder('auto', false), ['GPU', 'CPU']);
-  assert.deepEqual(delegateOrder('gpu', true), ['GPU', 'CPU']);
-  assert.deepEqual(delegateOrder('cpu', false), ['CPU']);
+test('delegate order: phones feed the GPU from a canvas, desktop uses the video directly, and the user can force any', () => {
+  const gpu = (canvas) => ({ delegate: 'GPU', canvas });
+  const cpu = { delegate: 'CPU', canvas: false };
+  assert.deepEqual(delegateOrder('auto', true), [gpu(true), cpu]);
+  assert.deepEqual(delegateOrder('auto', false), [gpu(false), cpu]);
+  assert.deepEqual(delegateOrder('auto', true, 'bad'), [cpu], 'a phone whose GPU was found broken goes straight to CPU');
+  assert.deepEqual(delegateOrder('auto', true, 'ok'), [gpu(true), cpu]);
+  assert.deepEqual(delegateOrder('gpu', true), [gpu(false), cpu]);
+  assert.deepEqual(delegateOrder('gpu-canvas', false), [gpu(true), cpu]);
+  assert.deepEqual(delegateOrder('cpu', false), [cpu]);
 });
 
 test('detection follows camera frame callbacks even when video.currentTime never changes (phones)', () => {
@@ -154,4 +159,125 @@ test('detect does nothing while the detector is being swapped or the video has n
   t.landmarker = fakeLandmarker();
   v.readyState = 1;
   assert.equal(t.detect(), null, 'video not ready');
+});
+
+// A canvas stand-in that records what was drawn into it.
+function fakeCanvas() {
+  const c = { width: 0, height: 0, draws: [] };
+  c.getContext = () => ({ drawImage: (src, x, y, w, h) => c.draws.push({ src, w, h }) });
+  return c;
+}
+
+test('with canvas input the detector is given a copy in a canvas, not the video element', () => {
+  const v = fakeVideo({ frameCallbacks: true });
+  const t = new HandTracker(v);
+  const seen = [];
+  t.landmarker = { detectForVideo: (input) => (seen.push(input), { landmarks: [], worldLandmarks: [] }) };
+  t._makeCanvas = fakeCanvas;
+  t.canvasInput = true;
+  t.watchFrames();
+  clock += 33;
+  v.newFrame();
+  t.detect();
+  assert.equal(seen.length, 1);
+  assert.notEqual(seen[0], v, 'not the <video>');
+  assert.deepEqual([seen[0].width, seen[0].height], [640, 360]);
+  assert.equal(seen[0].draws[0].src, v, 'the frame was drawn into the canvas first');
+  // and the label tells the user which path is running
+  t.delegate = 'GPU';
+  assert.equal(t.label, 'GPU·canvas');
+  t.canvasInput = false;
+  assert.equal(t.label, 'GPU');
+});
+
+// A tracker that is running the GPU backend in the phone "auto" setup, with a CPU detector available for the check.
+function gpuTracker({ cpuFindsHands }) {
+  const v = fakeVideo({ frameCallbacks: true });
+  const t = new HandTracker(v);
+  t.landmarker = fakeLandmarker({ hands: 0 });
+  t.delegate = 'GPU';
+  t._watch = true;
+  t._makeCanvas = fakeCanvas;
+  t._HandLandmarker = {};
+  const created = [];
+  t._create = async (delegate, mode = 'VIDEO') => {
+    created.push(`${delegate}/${mode}`);
+    if (mode === 'IMAGE') return { detect: () => ({ landmarks: cpuFindsHands ? [hand()] : [] }), close() {} };
+    return fakeLandmarker({ hands: 1 });
+  };
+  const verdicts = [];
+  t.onVerdict = (x) => verdicts.push(x);
+  t.watchFrames();
+  const frame = () => {
+    clock += 33;
+    v.newFrame();
+    return t.detect();
+  };
+  return { t, created, verdicts, frame };
+}
+
+test('self-check: GPU sees no hands but the CPU does -> switch to CPU, remember it, tell the user', async () => {
+  const { t, created, verdicts, frame } = gpuTracker({ cpuFindsHands: true });
+  clock = 10000;
+  for (let i = 0; i < 25; i++) frame();
+  assert.deepEqual(created, [], 'not before the detector has run for a while (30 frames)');
+  for (let i = 0; i < 10; i++) frame();
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(created, ['CPU/IMAGE', 'CPU/VIDEO'], 'a CPU probe, then the real CPU detector');
+  assert.equal(t.delegate, 'CPU');
+  assert.deepEqual(verdicts, ['bad']);
+  assert.match(t.note, /GPU detector found no hands where the CPU one did/);
+  assert.equal(t.canvasInput, false);
+  assert.equal(t._watch, false, 'and it stops checking');
+});
+
+test('self-check: nobody in front of the camera (CPU finds nothing either) keeps the GPU, checks sparingly', async () => {
+  const { t, created, verdicts, frame } = gpuTracker({ cpuFindsHands: false });
+  clock = 10000;
+  for (let i = 0; i < 40; i++) frame();
+  for (let round = 0; round < 3; round++) {
+    clock += 3000;
+    frame();
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  assert.equal(t.delegate, 'GPU');
+  assert.deepEqual(verdicts, []);
+  assert.equal(created.filter((c) => c === 'CPU/IMAGE').length, 1, 'one probe detector, reused');
+  const before = t.landmarker.calls.length;
+  clock += 1000; // less than 3 s since the last check: no new check
+  frame();
+  assert.equal(t.landmarker.calls.length, before + 1, 'detection itself carries on every frame');
+});
+
+test('self-check: if the GPU detector finds a hand by itself it is remembered as working, and no probe is ever made', () => {
+  const { t, created, verdicts, frame } = gpuTracker({ cpuFindsHands: true });
+  t.landmarker = fakeLandmarker({ hands: 1 });
+  clock = 10000;
+  for (let i = 0; i < 5; i++) frame();
+  assert.deepEqual(verdicts, ['ok']);
+  assert.deepEqual(created, []);
+  assert.equal(t._watch, false);
+});
+
+test('self-check only runs in the phone auto setup, and gives up after a minute', async () => {
+  const off = gpuTracker({ cpuFindsHands: true });
+  off.t._watch = false; // e.g. the user picked a backend by hand, or on desktop
+  clock = 10000;
+  for (let i = 0; i < 40; i++) off.frame();
+  clock += 3000;
+  off.frame();
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(off.created, []);
+  assert.equal(off.t.delegate, 'GPU');
+
+  const { t, created, frame } = gpuTracker({ cpuFindsHands: false });
+  clock = 10000;
+  for (let i = 0; i < 40; i++) frame();
+  for (let round = 0; round < 40; round++) {
+    clock += 3100;
+    frame();
+    await new Promise((r) => setTimeout(r, 1));
+  }
+  assert.ok(t._checks <= 20, `${t._checks} checks`);
+  assert.equal(created.filter((c) => c === 'CPU/IMAGE').length, 1);
 });

@@ -56,6 +56,8 @@ async function start() {
     status.textContent = 'Rendering demo tracks…';
     audio = await createAudio();
     status.textContent = 'Starting camera + loading hand model…';
+    tracker.verdict = localStorage.getItem('gpuVerdict');
+    tracker.onVerdict = (v) => localStorage.setItem('gpuVerdict', v);
     await tracker.init(localStorage.getItem('delegate') ?? 'auto');
   } catch (err) {
     console.error(err);
@@ -108,10 +110,10 @@ function loop(now) {
   const idle = tracker.landmarker && tracker.stats.lastAt && now - tracker.stats.lastAt > 2000;
   const warn = tracker.error ? ` · ⚠ ${tracker.error}` : idle ? ' · ⚠ no camera frames reaching the detector' : !tracker.stats.frames ? ' · waiting for the first frame…' : '';
   hud.textContent =
-    `${tracker.delegate ?? '…'} f${tracker.stats.frames}/h${tracker.stats.withHands} · cam ${fps.toFixed(0)} fps · infer ${tracker.inferMs.toFixed(0)} ms · draw ${drawMs.toFixed(0)} ms @${loopFps.toFixed(0)} fps · dist ${reaches || '-'} · pinch ${pinches || '-'} (on <${mapper.pinchOn.toFixed(2)}) · ` +
+    `${tracker.label ?? '…'} f${tracker.stats.frames}/h${tracker.stats.withHands} · cam ${fps.toFixed(0)} fps · infer ${tracker.inferMs.toFixed(0)} ms · draw ${drawMs.toFixed(0)} ms @${loopFps.toFixed(0)} fps · dist ${reaches || '-'} · pinch ${pinches || '-'} (on <${mapper.pinchOn.toFixed(2)}) · ` +
     decks
       .map((d, i) => `${'AB'[i]} ${d.rate.toFixed(2)}x ${((state?.pitch[i] ?? 0) * 100).toFixed(1)}%${state?.grabbed[i] ? ' GRAB' : ''}`)
-      .join(' · ') + warn;
+      .join(' · ') + warn + (tracker.note ? ` · ℹ ${tracker.note}` : '');
 }
 
 // Margin: the screen shows only the central crop of the camera frame (see DEFAULT_MARGIN in gestures.js)
@@ -385,6 +387,8 @@ const delegateSel = $('delegate');
 delegateSel.value = localStorage.getItem('delegate') ?? 'auto';
 delegateSel.addEventListener('change', () => {
   localStorage.setItem('delegate', delegateSel.value);
+  tracker.verdict = null; // choosing by hand clears what the self-check had decided
+  localStorage.removeItem('gpuVerdict');
   tracker.setDelegate(delegateSel.value).catch((err) => console.error(err));
 });
 

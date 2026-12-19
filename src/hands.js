@@ -16,19 +16,33 @@ export const HAND_CONNECTIONS = [
 const isCoarse = () => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 const NO_FRAME_SIGNAL_MS = 33; // without any new-frame signal from the browser, detect at most every ~30 fps
 
-// Which detector backends to try, in order. The GPU one is fastest but misbehaves on some phones (it can throw,
-// or quietly return nothing), so phones default to the CPU backend; `pref` is 'auto' | 'gpu' | 'cpu'.
-export function delegateOrder(pref, coarse) {
-  if (pref === 'gpu') return ['GPU', 'CPU'];
-  if (pref === 'cpu') return ['CPU'];
-  return coarse ? ['CPU'] : ['GPU', 'CPU'];
+// Which detector setups to try, in order. `pref` is 'auto' | 'gpu' | 'gpu-canvas' | 'cpu'. A setup is a backend plus
+// whether each camera frame is first copied into a canvas (`canvas`). The GPU backend is fast but on some phones
+// it returns nothing when fed the <video> element directly (its video-to-texture upload comes back blank), so on
+// phones 'auto' feeds it from a canvas, and a self-check (see HandTracker) drops it for CPU if it still sees no hands
+// where the CPU backend does. `verdict` is that remembered outcome: 'ok' | 'bad' | null.
+export function delegateOrder(pref, coarse, verdict = null) {
+  const gpu = (canvas) => ({ delegate: 'GPU', canvas });
+  const cpu = { delegate: 'CPU', canvas: false };
+  if (pref === 'cpu') return [cpu];
+  if (pref === 'gpu') return [gpu(false), cpu];
+  if (pref === 'gpu-canvas') return [gpu(true), cpu];
+  if (!coarse) return [gpu(false), cpu];
+  return verdict === 'bad' ? [cpu] : [gpu(true), cpu];
 }
+
+const VERIFY_EVERY_MS = 3000; // while the GPU backend has found no hands, test a frame with the CPU one this often
+const VERIFY_MAX = 20; // ...at most this many times (about a minute), then assume nobody is in front of the camera
 
 export class HandTracker {
   constructor(video) {
     this.video = video;
     this.landmarker = null;
     this.delegate = null; // 'GPU' | 'CPU' once running
+    this.canvasInput = false; // frames are copied into a canvas before detection
+    this.verdict = null; // remembered result of the GPU self-check: 'ok' | 'bad' | null
+    this.onVerdict = null; // called with 'ok' | 'bad' so the page can remember it
+    this.note = null; // something worth telling the user, shown in the HUD
     this.lastVideoTime = -1;
     this.inferMs = 0;
     this.error = null; // last problem, shown in the HUD so it can be diagnosed on a phone without dev tools
@@ -40,6 +54,18 @@ export class HandTracker {
     this._fileset = null;
     this._HandLandmarker = null;
     this._switching = false;
+    this._makeCanvas = () => document.createElement('canvas');
+    this._canvas = null;
+    this._shot = null;
+    this._watch = false; // running the GPU self-check
+    this._verifying = false;
+    this._lastCheck = 0;
+    this._checks = 0;
+    this._probe = null; // a CPU detector in IMAGE mode, created only if the self-check needs it
+  }
+
+  get label() {
+    return this.delegate ? `${this.delegate}${this.canvasInput ? '·canvas' : ''}` : null;
   }
 
   async init(pref = 'auto') {
@@ -86,10 +112,13 @@ export class HandTracker {
     old?.close?.();
     try {
       let lastErr = null;
-      for (const delegate of delegateOrder(pref, isCoarse())) {
+      for (const opt of delegateOrder(pref, isCoarse(), this.verdict)) {
         try {
-          this.landmarker = await this._create(delegate);
-          this.delegate = delegate;
+          this.landmarker = await this._create(opt.delegate);
+          this.delegate = opt.delegate;
+          this.canvasInput = opt.canvas;
+          this._watch = pref === 'auto' && isCoarse() && opt.delegate === 'GPU' && this.verdict !== 'ok';
+          this._checks = 0;
           this._failures = 0;
           this.error = null;
           return;
@@ -104,10 +133,10 @@ export class HandTracker {
     }
   }
 
-  _create(delegate) {
+  _create(delegate, runningMode = 'VIDEO') {
     return this._HandLandmarker.createFromOptions(this._fileset, {
       baseOptions: { modelAssetPath: MODEL_URL, delegate },
-      runningMode: 'VIDEO',
+      runningMode,
       numHands: 2,
       minHandDetectionConfidence: 0.5,
       minHandPresenceConfidence: 0.5,
@@ -132,8 +161,10 @@ export class HandTracker {
     this.lastVideoTime = v.currentTime;
     this._lastDetectAt = now;
     let res;
+    let input = v;
     try {
-      res = this.landmarker.detectForVideo(v, now);
+      if (this.canvasInput) input = this._snapshot(v, '_canvas');
+      res = this.landmarker.detectForVideo(input, now);
     } catch (err) {
       this.error = `detector error: ${err?.message ?? err}`;
       // a backend that keeps throwing is replaced by the CPU one
@@ -145,6 +176,55 @@ export class HandTracker {
     this.stats.frames++;
     this.stats.lastAt = now;
     if (res.landmarks.length) this.stats.withHands++;
+    this._selfCheck(now, input);
     return { landmarks: res.landmarks, world: res.worldLandmarks };
+  }
+
+  // Copy the current camera frame into a canvas (kept per slot so the copies never overwrite each other).
+  _snapshot(source, slot) {
+    const c = (this[slot] ??= this._makeCanvas());
+    const w = source.videoWidth ?? source.width;
+    const h = source.videoHeight ?? source.height;
+    if (c.width !== w) c.width = w;
+    if (c.height !== h) c.height = h;
+    (c._ctx ??= c.getContext('2d')).drawImage(source, 0, 0, w, h);
+    return c;
+  }
+
+  // The GPU backend can quietly return nothing on some phones. While it has never found a hand, now and then run
+  // the same frame through a CPU detector: if that one finds a hand and the GPU one did not, the GPU one is broken
+  // here, so switch to CPU and remember it. If the GPU backend finds a hand by itself, remember that it works.
+  _selfCheck(now, input) {
+    if (!this._watch || this._verifying || this.delegate !== 'GPU') return;
+    if (this.stats.withHands > 0) {
+      this._watch = false;
+      this._setVerdict('ok');
+      return;
+    }
+    if (this.stats.frames < 30 || now - this._lastCheck < VERIFY_EVERY_MS || this._checks >= VERIFY_MAX) return;
+    this._lastCheck = now;
+    this._checks++;
+    this._verifying = true;
+    const shot = this._snapshot(input, '_shot'); // this frame, frozen while the CPU detector gets ready
+    this._verifyWithCpu(shot)
+      .catch((err) => (this.error = `self-check failed: ${err?.message ?? err}`))
+      .finally(() => (this._verifying = false));
+  }
+
+  async _verifyWithCpu(shot) {
+    this._probe ??= await this._create('CPU', 'IMAGE');
+    const found = this._probe.detect(shot).landmarks.length > 0;
+    if (!found || this.delegate !== 'GPU' || this.stats.withHands > 0) return;
+    this._watch = false;
+    this.note = 'the GPU detector found no hands where the CPU one did, so switched to CPU';
+    this._setVerdict('bad');
+    this._probe.close?.();
+    this._probe = null;
+    await this.setDelegate('cpu');
+  }
+
+  _setVerdict(v) {
+    this.verdict = v;
+    this.onVerdict?.(v);
   }
 }
