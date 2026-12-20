@@ -7,11 +7,13 @@ import { Stage } from './scene.js';
 import { FullscreenKeeper } from './fullscreen.js';
 import { MusicController } from './music.js';
 import { handsOverRect } from './overlap.js';
+import { BUILD } from './version.js';
 import { tracksFromDirectory, tracksFromFileList } from './library.js';
 
 const $ = (id) => document.getElementById(id);
 const video = $('video');
 const stageEl = $('stage');
+$('build').textContent = `version: ${BUILD}`;
 const hud = $('hud');
 const status = $('status');
 
@@ -149,6 +151,7 @@ function loop(now) {
     }
   });
 
+  music.tick(); // which tracks have been played (30% listened to)
   const browserView = music.renderState();
   if (browserView) browserView.loading = decks[music.browser.deck].loading;
   const drawStart = performance.now();
@@ -176,7 +179,7 @@ function loop(now) {
   const idle = tracker.landmarker && tracker.stats.lastAt && now - tracker.stats.lastAt > 2000;
   const warn = tracker.error ? ` · ⚠ ${tracker.error}` : idle ? ' · ⚠ no camera frames reaching the detector' : !tracker.stats.frames ? ' · waiting for the first frame…' : '';
   const full =
-    `surface ${mapper.surfaceCm} cm · ${tracker.label ?? '…'} f${tracker.stats.frames}/h${tracker.stats.withHands} · cam ${fps.toFixed(0)} fps · infer ${tracker.inferMs.toFixed(0)} ms · draw ${drawMs.toFixed(0)} ms @${loopFps.toFixed(0)} fps · dist ${reaches || '-'} · pinch ${pinches || '-'} (on <${mapper.pinchOn.toFixed(2)}) · ` +
+    `${BUILD} · surface ${mapper.surfaceCm} cm · ${tracker.label ?? '…'} f${tracker.stats.frames}/h${tracker.stats.withHands} · cam ${fps.toFixed(0)} fps · infer ${tracker.inferMs.toFixed(0)} ms · draw ${drawMs.toFixed(0)} ms @${loopFps.toFixed(0)} fps · dist ${reaches || '-'} · pinch ${pinches || '-'} (on <${mapper.pinchOn.toFixed(2)}) · ` +
     decks
       .map((d, i) => `${'AB'[i]} ${d.rate.toFixed(2)}x ${((state?.pitch[i] ?? 0) * 100).toFixed(1)}%${state?.grabbed[i] ? ' GRAB' : ''}`)
       .join(' · ') + warn + (tracker.note ? ` · ℹ ${tracker.note}` : '') + (noteText && now < noteUntil ? ` · ♪ ${noteText}` : '');

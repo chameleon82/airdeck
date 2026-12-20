@@ -698,8 +698,12 @@ export function drawBrowser(g, w, h, geo, ui) {
     const y = list.y0 + (i - ui.scroll) * rowH;
     const t = ui.tracks[i];
     const hot = i === ui.hoverRow;
-    if (hot || i % 2) {
-      g.fillStyle = hot ? 'rgba(255,211,76,0.2)' : 'rgba(255,255,255,0.035)';
+    const state = ui.rowState ? ui.rowState(t) : ui.loadedTitle && t.title === ui.loadedTitle ? 'loaded' : null;
+    const loaded = state === 'loaded';
+    const played = state === 'played';
+    if (hot || played || i % 2) {
+      // a row already played this session is a grey band, so it stands out at a glance
+      g.fillStyle = hot ? 'rgba(255,211,76,0.2)' : played ? 'rgba(150,156,168,0.26)' : 'rgba(255,255,255,0.035)';
       g.fillRect(list.x0, y, list.x1 - list.x0, rowH);
     }
     if (hot) {
@@ -710,12 +714,11 @@ export function drawBrowser(g, w, h, geo, ui) {
     g.font = `600 ${rowH * 0.34}px ${FONT}`;
     const left = list.x0 + 16 * u;
     const numW = 44 * u;
-    const loaded = ui.loadedTitle && t.title === ui.loadedTitle;
-    text(g, loaded ? '▶' : String(i + 1).padStart(2, '0'), left, y + rowH * 0.5, rowH * 0.3, { align: 'left', color: loaded ? '#4cff8a' : 'rgba(255,255,255,0.4)', weight: '700' });
+    text(g, loaded ? '▶' : played ? '✓' : String(i + 1).padStart(2, '0'), left, y + rowH * 0.5, rowH * 0.3, { align: 'left', color: loaded ? '#4cff8a' : played ? '#c3c8d1' : 'rgba(255,255,255,0.4)', weight: '700' });
     g.font = `600 ${rowH * 0.36}px ${FONT}`;
     const folderW = t.folder ? Math.min((list.x1 - list.x0) * 0.3, 190 * u) : 0;
     const title = fitText(g, t.title, list.x1 - list.x0 - numW - 32 * u - folderW);
-    text(g, title, left + numW, y + rowH * 0.5, rowH * 0.36, { align: 'left', color: loaded ? '#4cff8a' : '#f2f3f5', weight: '600', spacing: 0 });
+    text(g, title, left + numW, y + rowH * 0.5, rowH * 0.36, { align: 'left', color: loaded ? '#4cff8a' : played ? '#8d939e' : '#f2f3f5', weight: '600', spacing: 0 }); // played this session: grey, with a tick
     if (t.folder) {
       g.font = `500 ${rowH * 0.26}px ${FONT}`;
       text(g, fitText(g, t.folder, folderW - 8 * u), list.x1 - 14 * u, y + rowH * 0.5, rowH * 0.26, { align: 'right', color: 'rgba(255,255,255,0.4)', weight: '500', spacing: 0 });

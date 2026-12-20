@@ -26,6 +26,7 @@ export class Deck {
     this.posAt = 0; // when it was reported
     this.cuePoint = 0; // seconds: where CUE returns to
     this.duration = 0; // seconds: the loaded track's length
+    this.trackFile = null; // the File of the track loaded from the library (null for the demo loops)
     this.wave = null; // the loaded track's waveform overview (see waveform.js), for the centre display
     this.rate = 0;
     this.playing = false;
@@ -74,6 +75,7 @@ export class Deck {
       this.beat = est?.grid ?? null;
       this.bpmExact = false;
       this.title = title;
+      this.trackFile = file;
       this.cover?.close?.();
       this.cover = null;
       // the picture inside the file, if there is one (otherwise the label stays as it is); the track is loaded either way

@@ -142,3 +142,12 @@ test('the time readout switches between remaining and elapsed from hands, mouse 
   assert.match(main, /hit\?\.kind === 'time'\) timeRemaining\[hit\.deck\] = !timeRemaining\[hit\.deck\]/);
   assert.match(main, /const timeRemaining = \[true, true\]/);
 });
+
+test('the page shows which version it is, on the first screen and in the debug line', () => {
+  assert.match(html, /id="build"/);
+  const main = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  assert.match(main, /import \{ BUILD \} from '\.\/version\.js'/);
+  assert.match(main, /\$\('build'\)\.textContent = `version: \$\{BUILD\}`/);
+  assert.match(main, /`\$\{BUILD\} · surface/);
+  assert.match(fs.readFileSync(new URL('../src/version.js', import.meta.url), 'utf8'), /export const BUILD = '/);
+});

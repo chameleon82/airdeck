@@ -140,3 +140,57 @@ test('formatTime gives m:ss, and the time readout draws remaining, elapsed, low 
   skin.drawTimeReadout(g, r, { time: 0, duration: 0, remaining: true });
   assert.ok(g.stats.calls > 20);
 });
+
+test('the track list shows a tick and a dimmer row for played tracks, an arrow for the loaded one, and a number otherwise', () => {
+  const written = [];
+  const g = new Proxy(
+    { measureText: () => ({ width: 10 }), createLinearGradient: () => ({ addColorStop() {} }), createRadialGradient: () => ({ addColorStop() {} }) },
+    {
+      get(t, key) {
+        if (key in t) return t[key];
+        if (key === 'fillText') return (s) => written.push(s);
+        return () => undefined;
+      },
+      set: (t, k, v) => ((t[k] = v), true),
+    },
+  );
+  const L = layout(1280, 720);
+  const tracks = ['One', 'Two', 'Three', 'Four'].map((title) => ({ title, folder: '' }));
+  skin.drawBrowser(g, 1280, 720, L.browser, {
+    deckName: 'A',
+    tracks,
+    scroll: 0,
+    hoverRow: null,
+    loadedTitle: 'Two',
+    rowState: (t) => (t.title === 'Two' ? 'loaded' : t.title === 'Three' ? 'played' : null),
+    mark: () => null,
+  });
+  assert.ok(written.includes('▶'), 'the loaded track');
+  assert.ok(written.includes('✓'), 'the played track');
+  assert.ok(written.includes('01') && written.includes('04'), 'the others are numbered');
+  assert.ok(!written.includes('03'), 'a played track has a tick instead of its number');
+});
+
+test('a played row is a grey band with grey text, the loaded one is green', () => {
+  const fills = [];
+  const g = new Proxy(
+    { measureText: () => ({ width: 10 }), createLinearGradient: () => ({ addColorStop() {} }), createRadialGradient: () => ({ addColorStop() {} }) },
+    {
+      get(t, key) {
+        if (key in t) return t[key];
+        return () => undefined;
+      },
+      set(t, k, v) {
+        if (k === 'fillStyle' && typeof v === 'string') fills.push(v);
+        t[k] = v;
+        return true;
+      },
+    },
+  );
+  const L = layout(1280, 720);
+  const tracks = ['One', 'Two', 'Three'].map((title) => ({ title, folder: '' }));
+  skin.drawBrowser(g, 1280, 720, L.browser, { deckName: 'A', tracks, scroll: 0, hoverRow: null, rowState: (t) => (t.title === 'Two' ? 'loaded' : t.title === 'Three' ? 'played' : null), mark: () => null });
+  assert.ok(fills.includes('rgba(150,156,168,0.26)'), 'the grey band behind the played row');
+  assert.ok(fills.includes('#8d939e'), 'the played title in grey');
+  assert.ok(fills.includes('#4cff8a'), 'the loaded one in green');
+});

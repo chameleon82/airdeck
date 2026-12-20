@@ -125,6 +125,10 @@ Releasing, or lifting your hand, lets go at once (a held record survives one or 
 
 **Time readout.** Under each deck's key row a small readout shows how much of the track is left (`REMAIN -3:12`, turning red in the last 30 seconds). Click it (point and click, pinch, mouse or tap) to switch to how much has played (`ELAPSED 1:45`) and back. It is track time, not corrected for the tempo slider.
 
+**The track list remembers.** When you open the list with EJECT it **scrolls to the track loaded in that deck** (in the middle of the view, marked ▶ in green). Tracks you have **already played this session** are a **grey band** with grey text and a ✓ instead of their number, so you don't play them twice. A track counts as played once **30 seconds** of it have actually been listened to (half of it, for a track shorter than a minute): playing forward counts, jumps, scratching to a position and a paused deck do not, and loading another track starts the count again. It is remembered until you close or reload the page, and re-choosing the same folder keeps it.
+
+**Which version am I looking at?** The first screen ends with `version: …` and the top-left debug line starts with it (`src/version.js`). If it is not the newest, the browser is showing cached files: hard-refresh (Ctrl+Shift+R, or clear the site data on a phone). A site served by GitHub Pages only changes after you push to GitHub, and Pages itself can take a minute or two.
+
 **Why did it let go?** With Hints ticked, a line at the top says why the last grab ended, for four seconds: `fingers opened (0.52, lets go above 0.40)`, `pinch relaxed`, `hand out of range (45 cm)` or `the camera lost the hand`. If a control keeps slipping away, that tells which it is.
 
 ## Gestures

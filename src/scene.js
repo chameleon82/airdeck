@@ -332,6 +332,7 @@ export class Stage {
         scroll: browser.scroll,
         hoverRow: browser.hoverRow ?? state?.ui?.hoverRow ?? null,
         loadedTitle: browser.loadedTitle,
+        rowState: browser.rowState,
         loading: browser.loading,
         mark: mark2,
       });

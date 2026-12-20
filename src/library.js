@@ -10,6 +10,9 @@ export const isAudioFile = (file) => AUDIO_EXT.test(file.name) || (file.type ?? 
 // "01_Daft_Punk-Around_the_World.mp3" -> "01 Daft Punk-Around the World"
 export const trackTitle = (filename) => filename.replace(AUDIO_EXT, '').replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim();
 
+// Who a file is, whichever File object it comes in (choosing the folder again gives new objects): name, size, date.
+export const trackKey = (file) => `${file.name}|${file.size}|${file.lastModified ?? ''}`;
+
 const trackOf = (file, folder) => ({ file, name: file.name, title: trackTitle(file.name), folder });
 
 // Natural, case-insensitive order by folder then name ("track 2" before "track 10").

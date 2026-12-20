@@ -1,9 +1,11 @@
 // Connects the music library, the on-screen track browser and the decks. Pure logic apart from what it is handed
 // (decks, a size function), so it is tested in node. main.js feeds it hand gestures (the mapper's `ui` output) and
 // mouse / touch / keyboard input, and reads back what to draw.
-import { TrackBrowser, hitBrowser } from './library.js';
+import { TrackBrowser, hitBrowser, trackKey } from './library.js';
 import { layout } from './gestures.js';
 
+export const PLAYED_SECONDS = 30; // a track counts as played once this many seconds of it have been listened to
+const PLAYED_SHORT_SHARE = 0.5; // (a track shorter than twice that: half of it)
 const DRAG_PX = 8; // a pointer that moves further than this between press and release is scrolling, not tapping
 
 export class MusicController {
@@ -16,6 +18,8 @@ export class MusicController {
     this.hoverRow = null;
     this._pointer = null;
     this.onLoad = null; // (deck, title, ok) called when a load from the browser finishes
+    this.played = new Set(); // keys of the tracks played this session (at least PLAYED_SHARE of them listened to)
+    this._listen = [];
   }
 
   get open() {
@@ -37,6 +41,34 @@ export class MusicController {
     if (this.open) return;
     this.hoverRow = null;
     this.browser.show(deck, this.tracks.length, this.geometry.visible);
+    // start with the track that is loaded in this deck in view (in the middle of the list)
+    const file = this.decks[deck].trackFile;
+    const at = file ? this.tracks.findIndex((t) => trackKey(t.file) === trackKey(file)) : -1;
+    if (at >= 0) this.browser.scrollBy(at - (this.browser.visible - 1) / 2);
+  }
+
+  // Call every frame: counts how much of each deck's track has really been listened to (playing forward, not jumps or
+  // scrubbing), and marks the track as played once PLAYED_SECONDS of it have been heard.
+  tick() {
+    this.decks.forEach((d, i) => {
+      const st = (this._listen[i] ??= { key: null, last: 0, sec: 0, done: false });
+      const key = d.trackFile ? trackKey(d.trackFile) : null;
+      const now = d.time ?? 0;
+      if (key !== st.key) Object.assign(st, { key, sec: 0, done: key ? this.played.has(key) : false });
+      else if (key && d.playing && d.duration > 0) {
+        const dt = now - st.last;
+        if (dt > 0 && dt < 1.5) st.sec += dt;
+      }
+      st.last = now;
+      if (key && !st.done && d.duration > 0 && st.sec >= Math.min(PLAYED_SECONDS, PLAYED_SHORT_SHARE * d.duration)) {
+        this.played.add(key);
+        st.done = true;
+      }
+    });
+  }
+
+  isPlayed(track) {
+    return !!track.file && this.played.has(trackKey(track.file));
   }
 
   close() {
@@ -156,6 +188,11 @@ export class MusicController {
       scroll: this.browser.scroll,
       hoverRow: this.hoverRow,
       loadedTitle: deck.title,
+      // for a row: 'loaded' (in this deck), 'played' (this session), or null
+      rowState: (t) => {
+        if (deck.trackFile && t.file && trackKey(t.file) === trackKey(deck.trackFile)) return 'loaded';
+        return this.isPlayed(t) ? 'played' : null;
+      },
       loading: null,
     };
   }

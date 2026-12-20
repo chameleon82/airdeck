@@ -223,3 +223,127 @@ test('tapping the time readout on the device is reported (to switch remaining / 
   assert.deepEqual(c.tapDevice(...mid(d[0].time)), { kind: 'time', deck: 0 });
   assert.equal(c.open, false);
 });
+
+// ---- the browser opens on the loaded track, and tracks that were played are marked
+test('opening the browser scrolls to the track loaded in that deck (in the middle of the list), and not otherwise', () => {
+  const { c, decks } = controller(60);
+  c.openFor(0);
+  assert.equal(c.browser.scroll, 0, 'nothing loaded from the list: the top');
+  c.close();
+  decks[1].trackFile = { name: 't40.mp3' }; // the same file as track 41
+  c.openFor(1);
+  const visible = c.browser.visible;
+  assert.ok(Math.abs(c.browser.scroll - (40 - (visible - 1) / 2)) < 1e-9, `${c.browser.scroll}`);
+  assert.ok(40 >= c.browser.scroll && 40 <= c.browser.scroll + visible, 'the loaded row is on screen');
+  c.close();
+  decks[0].trackFile = { name: 't1.mp3' };
+  c.openFor(0);
+  assert.equal(c.browser.scroll, 0, 'near the top: not scrolled past it');
+  c.close();
+  decks[0].trackFile = { name: 't59.mp3' };
+  c.openFor(0);
+  assert.equal(c.browser.scroll, c.browser.maxScroll, 'near the end: as far as the list goes');
+});
+
+test('a track counts as played after 30 seconds of it have been listened to, not before', () => {
+  const { c, decks } = controller(5);
+  const d = Object.assign(decks[0], { trackFile: { name: 't2.mp3' }, duration: 200, time: 0, playing: false });
+  const run = (from, to) => {
+    d.playing = true;
+    for (let t = from; t <= to; t += 0.05) {
+      d.time = t;
+      c.tick();
+    }
+  };
+  run(0, 25); // 25 s
+  assert.equal(c.isPlayed(c.tracks[2]), false);
+  run(25, 32); // past 30 s
+  assert.equal(c.isPlayed(c.tracks[2]), true);
+  assert.equal(c.isPlayed(c.tracks[3]), false, 'only that track');
+});
+
+test('only listening counts: jumps, scrubbing and a paused deck do not', () => {
+  const { c, decks } = controller(5);
+  const d = Object.assign(decks[0], { trackFile: { name: 't0.mp3' }, duration: 100, time: 0, playing: true });
+  d.time = 0;
+  c.tick();
+  d.time = 90; // a jump (a click on a position, a scratch to the end)
+  c.tick();
+  d.time = 95;
+  c.tick();
+  assert.equal(c.isPlayed(c.tracks[0]), false, 'a jump is not listening');
+  d.playing = false;
+  for (let t = 0; t < 60; t += 0.05) {
+    d.time = t;
+    c.tick();
+  }
+  assert.equal(c.isPlayed(c.tracks[0]), false, 'paused is not listening');
+  d.playing = true;
+  for (let t = 0; t < 32; t += 0.05) {
+    d.time = t;
+    c.tick();
+  }
+  assert.equal(c.isPlayed(c.tracks[0]), true, 'thirty-one seconds, played');
+});
+
+test('loading another track starts the count again, a played track stays played, and demo loops are never marked', () => {
+  const { c, decks } = controller(5);
+  const d = Object.assign(decks[0], { trackFile: { name: 't0.mp3' }, duration: 100, time: 0, playing: true });
+  for (let t = 0; t < 20; t += 0.05) {
+    d.time = t;
+    c.tick();
+  }
+  d.trackFile = { name: 't1.mp3' }; // another track is loaded: the 20 s do not count for it
+  d.time = 0;
+  for (let t = 0; t < 20; t += 0.05) {
+    d.time = t;
+    c.tick();
+  }
+  assert.equal(c.isPlayed(c.tracks[0]), false);
+  assert.equal(c.isPlayed(c.tracks[1]), false);
+  for (let t = 20; t < 32; t += 0.05) {
+    d.time = t;
+    c.tick();
+  }
+  assert.equal(c.isPlayed(c.tracks[1]), true);
+  d.trackFile = { name: 't0.mp3' };
+  c.tick();
+  assert.equal(c.isPlayed(c.tracks[1]), true, 'still played');
+  const demo = Object.assign(decks[1], { trackFile: null, duration: 100, time: 0, playing: true });
+  for (let t = 0; t < 80; t += 0.05) {
+    demo.time = t;
+    c.tick();
+  }
+  assert.equal(c.played.size, 1, 'the demo loop is not a library track');
+});
+
+test('a re-chosen folder (new File objects for the same files) keeps what was played, and the browser says which row is loaded or played', () => {
+  const { c, decks } = controller(6);
+  const d = Object.assign(decks[0], { trackFile: { name: 't3.mp3' }, duration: 10, time: 0, playing: true });
+  for (let t = 0; t < 6; t += 0.05) {
+    d.time = t;
+    c.tick();
+  }
+  c.setTracks(tracks(6)); // the same names again, as new objects
+  c.openFor(0);
+  const ui = c.renderState();
+  assert.equal(ui.rowState(c.tracks[3]), 'loaded', 'loaded in this deck');
+  d.trackFile = null;
+  assert.equal(c.renderState().rowState(c.tracks[3]), 'played', 'played this session');
+  assert.equal(c.renderState().rowState(c.tracks[4]), null);
+});
+
+test('a very short track needs half of it, not 30 seconds', () => {
+  const { c, decks } = controller(3);
+  const d = Object.assign(decks[0], { trackFile: { name: 't1.mp3' }, duration: 20, time: 0, playing: true });
+  for (let t = 0; t < 8; t += 0.05) {
+    d.time = t;
+    c.tick();
+  }
+  assert.equal(c.isPlayed(c.tracks[1]), false, '8 of 20 s');
+  for (let t = 8; t < 11; t += 0.05) {
+    d.time = t;
+    c.tick();
+  }
+  assert.equal(c.isPlayed(c.tracks[1]), true, 'ten of twenty seconds');
+});
