@@ -144,7 +144,7 @@ function loop(now) {
     playing: decks.map((d) => d.playing),
     modes: mapper.platterMode,
     levels: mixer.levels(),
-    decks: decks.map((d) => ({ title: d.title, loading: d.loading, error: d.error, justLoaded: now - d.loadedAt < 2500, bpm: d.bpm, bpmExact: d.bpmExact })),
+    decks: decks.map((d) => ({ title: d.title, loading: d.loading, error: d.error, justLoaded: now - d.loadedAt < 2500, bpm: d.bpm, bpmExact: d.bpmExact, wave: d.wave, time: d.time, beat: d.beat, speed: d.playing ? d.rate : 1 + (state?.pitch[decks.indexOf(d)] ?? 0) })),
     browser: browserView,
   });
   drawMs += 0.1 * (performance.now() - drawStart - drawMs);
@@ -255,7 +255,7 @@ let calib = null;
 const shownCover = [null, null]; // the cover pictures currently on the records' labels
 const deg = (rad) => `${Math.abs((rad * 180) / Math.PI).toFixed(0)}°`;
 const CP_TITLES = {
-  distance: 'Hold both hands flat, index and middle fingers straight and together, where you want the virtual surface: the plane you will click through',
+  distance: 'Hold both hands flat, four fingers straight and together, where you want the virtual surface: the plane you will click through',
   closed: 'Pinch with both hands: touch your thumb and index fingertips together',
   open: 'Open both hands: spread your thumb and index finger wide apart',
   twist: 'Twist: keep pinching with both hands and turn them left and right, as far as is comfortable',
@@ -503,6 +503,21 @@ surfaceInput.addEventListener('input', () => {
 });
 
 const hints = $('hints');
+// The display in the middle of the mixer: the level meter, or both tracks' waveforms to match them by eye
+const centreSel = $('center');
+centreSel.value = localStorage.getItem('center') === 'wave' ? 'wave' : 'meter';
+stage.center = centreSel.value;
+centreSel.addEventListener('change', () => {
+  stage.center = centreSel.value;
+  localStorage.setItem('center', centreSel.value);
+});
+addEventListener('keydown', (e) => {
+  if (e.key === 'w' && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target instanceof HTMLInputElement) && !(e.target instanceof HTMLSelectElement)) {
+    centreSel.value = centreSel.value === 'wave' ? 'meter' : 'wave';
+    centreSel.dispatchEvent(new Event('change'));
+  }
+});
+
 // BPM next to the tempo change (off: ears only)
 const showBpm = $('showBpm');
 showBpm.checked = localStorage.getItem('bpm') !== '0';

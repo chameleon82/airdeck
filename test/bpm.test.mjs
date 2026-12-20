@@ -51,3 +51,23 @@ test('the onset curve peaks on the beats', () => {
   const gaps = peaks.slice(1).map((p, i) => p - peaks[i]).filter((g) => g > 0.2);
   assert.ok(gaps.length > 5 && gaps.every((g) => Math.abs(g - 0.5) < 0.03), `${gaps}`);
 });
+
+test('the beat grid: the tempo to a hundredth and where a beat falls, within a few milliseconds', () => {
+  for (const [bpm, offset] of [[120, 0.13], [126, 0.4], [128, 0.05], [100, 0.31]]) {
+    const r = estimateBpm(track(bpm, { offset, seconds: 50 }), SR);
+    const period = 60 / bpm;
+    assert.ok(Math.abs(r.grid.bpm - bpm) <= 0.06, `${bpm} -> ${r.grid.bpm}`);
+    const d = (((r.grid.offset - offset) % period) + period) % period;
+    assert.ok(Math.min(d, period - d) <= 0.02, `${bpm}: beat at ${r.grid.offset.toFixed(3)}, really ${offset}`);
+  }
+});
+
+test('over a long track the grid stays on the beats (the tempo is accurate enough not to drift)', () => {
+  const bpm = 124;
+  const r = estimateBpm(track(bpm, { offset: 0.2, seconds: 120 }), SR);
+  const period = 60 / bpm;
+  const beats = Math.floor((119 - 0.2) / period); // the last beat of the track
+  const real = 0.2 + beats * period;
+  const guess = r.grid.offset + Math.round((real - r.grid.offset) / (60 / r.grid.bpm)) * (60 / r.grid.bpm);
+  assert.ok(Math.abs(guess - real) <= 0.04, `${guess} vs ${real}`);
+});

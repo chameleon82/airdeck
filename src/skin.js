@@ -2,6 +2,7 @@
 //  - drawBackground(): static art (chassis, panel, scales, slots, labels). Rendered once per resize.
 //  - draw*(): dynamic parts (knob caps, fader caps, LEDs, buttons) drawn every frame on top.
 // Only the CanvasRenderingContext2D API is used, so it also renders in node for visual checks.
+import { peakBetween } from './waveform.js';
 
 const TAU = Math.PI * 2;
 const FONT = '"Helvetica Neue", Helvetica, Arial, sans-serif';
@@ -482,6 +483,60 @@ export function drawMeter(g, m, lit) {
       g.restore();
     }
   });
+}
+
+// The centre display as waveforms: both decks' tracks run vertically past a playhead line (what is coming is above it,
+// what has played below), deck A on the left and deck B on the right. Peaks that line up across the two columns are in
+// time with each other, so tracks can be matched by eye. `decks`: [{ wave, time (s), color, speed, beat }]. The time scale
+// is real time, so a track playing faster runs past faster and its beat lines are closer together: when two tracks have
+// the same BPM their beat lines are the same distance apart, and when they are in phase the lines meet across the columns.
+// `beat` = { bpm, offset } (the time of a beat) draws a line on each beat, stronger on every fourth.
+export const WAVE_WINDOW_S = 6;
+export function drawWaveforms(g, m, decks, { windowSec = WAVE_WINDOW_S } = {}) {
+  const w = m.x1 - m.x0;
+  const h = m.y1 - m.y0;
+  const mid = m.y0 + h / 2;
+  const pxPerSec = h / windowSec;
+  const colW = w * 0.46;
+  g.save();
+  g.beginPath();
+  g.rect(m.x0, m.y0, w, h);
+  g.clip();
+  g.fillStyle = 'rgba(0,0,0,0.45)';
+  g.fillRect(m.x0, m.y0, w, h);
+  decks.forEach((d, c) => {
+    const cx = m.x0 + w * (c === 0 ? 0.25 : 0.75);
+    g.fillStyle = 'rgba(255,255,255,0.05)';
+    g.fillRect(cx - colW / 2, m.y0, colW, h);
+    const speed = Math.min(1.5, Math.max(0.5, d.speed ?? 1));
+    if (!d.wave) return;
+    g.fillStyle = d.color;
+    for (let y = 0; y < h; y++) {
+      const t = d.time + ((mid - (m.y0 + y)) / pxPerSec) * speed; // above the playhead is later in the track
+      const a = peakBetween(d.wave, t - (0.5 / pxPerSec) * speed, t + (0.5 / pxPerSec) * speed);
+      if (a <= 0) continue;
+      g.globalAlpha = t >= d.time ? 0.95 : 0.45; // what has played is dimmer
+      const half = Math.max(0.5, a * colW * 0.5);
+      g.fillRect(cx - half, m.y0 + y, half * 2, 1);
+    }
+    g.globalAlpha = 1;
+    if (d.beat?.bpm > 0) {
+      const period = 60 / d.beat.bpm;
+      const span = (windowSec / 2) * speed;
+      const k0 = Math.ceil((d.time - span - d.beat.offset) / period);
+      const k1 = Math.floor((d.time + span - d.beat.offset) / period);
+      for (let k = Math.max(0, k0); k <= k1; k++) {
+        const y = mid - (((d.beat.offset + k * period - d.time) / speed) * pxPerSec);
+        const bar = k % 4 === 0;
+        g.fillStyle = bar ? 'rgba(255,255,255,0.95)' : 'rgba(255,255,255,0.55)';
+        g.fillRect(cx - colW / 2, y - (bar ? 1 : 0.5), colW, bar ? 2 : 1);
+      }
+    }
+  });
+  // the playhead
+  g.fillStyle = 'rgba(255,255,255,0.9)';
+  g.fillRect(m.x0, mid - 1, w, 2);
+  g.restore();
 }
 
 // ---------------------------------------------------------------- eject key and the track browser

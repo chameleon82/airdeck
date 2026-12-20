@@ -113,3 +113,10 @@ test('BPM can be switched off (and is remembered), and the tempo readout still w
   const scene = fs.readFileSync(new URL('../src/scene.js', import.meta.url), 'utf8');
   assert.match(scene, /this\.showBpm \? decks\[i\]\?\.bpm : null/);
 });
+
+test('the centre of the mixer can show the level meter or waveforms, chosen in the menu', () => {
+  assert.match(html, /id="center"[\s\S]*?value="meter"[\s\S]*?value="wave"/);
+  const main = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  assert.match(main, /localStorage\.setItem\('center'/);
+  assert.match(main, /stage\.center = centreSel\.value/);
+});

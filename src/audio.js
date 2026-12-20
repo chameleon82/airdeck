@@ -1,5 +1,6 @@
 // Audio graph: two worklet decks -> per-channel 3-band EQ + fader -> crossfader gains -> master.
 import { estimateBpm } from './bpm.js';
+import { computePeaks } from './waveform.js';
 import { extractCover, loadCoverImage, explainNoCover } from './cover.js';
 import { EQ_KEYS, eqDb, trimDb, dbToGain, colorFilter, crossfadeGains, faderGain, masterGain } from './mixer.js';
 
@@ -12,10 +13,13 @@ export class Deck {
       if (data.type === 'pos') {
         this.pos = data.pos;
         this.rate = data.rate;
+        this.posAt = performance.now();
       }
     };
     this.sampleRate = ctx.sampleRate;
     this.pos = 0; // samples (last reported by worklet)
+    this.posAt = 0; // when it was reported
+    this.wave = null; // the loaded track's waveform overview (see waveform.js), for the centre display
     this.rate = 0;
     this.playing = false;
     this.title = ''; // what is loaded, shown on the deck
@@ -23,6 +27,7 @@ export class Deck {
     this.loading = null; // title of the track being decoded, while that is happening
     this.bpm = null; // the loaded track's tempo (an estimate for your own files, exact for the demo loops), or null
     this.bpmExact = false;
+    this.beat = null; // { bpm, offset }: the track's beat grid (a beat falls at offset + n * 60 / bpm seconds), or null
     this.cover = null; // the loaded track's cover picture (an ImageBitmap) for the record's label, or null
     this.coverNote = ''; // what happened with the cover on the last load (shown in the "loaded" message)
     this.error = null; // why the last load failed, if it did
@@ -35,6 +40,7 @@ export class Deck {
       channels.push(buffer.getChannelData(c).slice());
     }
     this.sampleRate = buffer.sampleRate;
+    this.wave = computePeaks(channels, buffer.sampleRate); // before the channels are handed over to the worklet
     this.pos = 0;
     this.node.port.postMessage(
       { type: 'load', channels },
@@ -55,7 +61,9 @@ export class Deck {
       const buffer = await this.ctx.decodeAudioData(await file.arrayBuffer());
       this.setPlaying(false);
       this.load(buffer);
-      this.bpm = estimateBpm([buffer.getChannelData(0)], buffer.sampleRate)?.bpm ?? null;
+      const est = estimateBpm([buffer.getChannelData(0)], buffer.sampleRate);
+      this.bpm = est?.bpm ?? null;
+      this.beat = est?.grid ?? null;
       this.bpmExact = false;
       this.title = title;
       this.cover?.close?.();
@@ -88,6 +96,13 @@ export class Deck {
 
   togglePlay() {
     this.setPlaying(!this.playing);
+  }
+
+  // Where the track is now, in seconds: the last reported position carried forward at the current speed, so a display
+  // that redraws more often than the worklet reports still moves smoothly.
+  get time() {
+    const ahead = this.playing ? Math.min(0.1, (performance.now() - this.posAt) / 1000) * this.rate : 0;
+    return this.pos / this.sampleRate + ahead;
   }
 
   // Platter angle in radians (clockwise positive) at 33 1/3 RPM, derived from the audio position.
@@ -180,6 +195,8 @@ export async function createAudio() {
   decks[0].bpm = 120;
   decks[1].bpm = 126;
   decks.forEach((d) => (d.bpmExact = true));
+  decks[0].beat = { bpm: 120, offset: 0 };
+  decks[1].beat = { bpm: 126, offset: 0 };
   return { ctx, mixer, decks };
 }
 

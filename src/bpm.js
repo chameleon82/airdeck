@@ -31,7 +31,26 @@ export function onsetCurve(channels, sampleRate, { seconds = ANALYSE_S } = {}) {
     const before = (env[f - 3] + env[f - 4]) / 2;
     onset[f] = Math.max(0, Math.log1p(40 * now) - Math.log1p(40 * before));
   }
-  return { onset, hop: hop / sampleRate };
+  return { onset, hop: hop / sampleRate, startSec: start / sampleRate };
+}
+
+const ONSET_LAG_S = 0.0075; // the onset curve peaks this long after the sound really starts
+
+// The best beat grid of `period` hops between beats: the sum of the onset curve (strongest of two neighbouring hops) on the
+// grid, tried at every half-hop offset. Returns { score, offset } (offset in hops, 0 <= offset < period).
+function bestPhase(onset, period) {
+  const beats = Math.floor((onset.length - period) / period) - 1;
+  let best = { score: -1, offset: 0 };
+  if (beats < 8) return best;
+  for (let off = 0; off < period; off += 0.5) {
+    let sum = 0;
+    for (let k = 0; k < beats; k++) {
+      const i = Math.floor(off + k * period);
+      sum += Math.max(onset[i], onset[i + 1] ?? 0);
+    }
+    if (sum > best.score) best = { score: sum, offset: off };
+  }
+  return best;
 }
 
 // Autocorrelation of the onset curve (mean removed) for lags 0..maxLag hops: how alike the curve is to itself shifted by a lag.
@@ -62,7 +81,7 @@ const at = (acf, lag) => {
  */
 export function estimateBpm(channels, sampleRate) {
   if (!channels?.length || channels[0].length < sampleRate * 8) return null;
-  const { onset, hop } = onsetCurve(channels, sampleRate);
+  const { onset, hop, startSec } = onsetCurve(channels, sampleRate);
   const lagOf = (bpm) => 60 / bpm / hop;
   const acf = autocorrelation(onset, Math.ceil(lagOf(MIN_BPM) * 4) + 2);
   if (!(acf[0] > 1e-9)) return null;
@@ -83,5 +102,17 @@ export function estimateBpm(channels, sampleRate) {
   let bpm = best.bpm;
   while (bpm < FOLD[0]) bpm *= 2;
   while (bpm >= FOLD[1]) bpm /= 2;
-  return { bpm: Math.round(bpm * 10) / 10, confidence: Math.max(0, Math.min(1, best.score / acf[0])) };
+  // the beat grid: the tempo to a hundredth (so the lines stay on the beats across a whole track), and where a beat falls
+  let grid = { score: -1, bpm, offset: 0 };
+  for (let b = bpm - 0.15; b <= bpm + 0.15; b += 0.01) {
+    const ph = bestPhase(onset, lagOf(b));
+    if (ph.score > grid.score) grid = { score: ph.score, bpm: b, offset: ph.offset };
+  }
+  const period = 60 / grid.bpm;
+  const first = (((startSec + grid.offset * hop - ONSET_LAG_S) % period) + period) % period;
+  return {
+    bpm: Math.round(bpm * 10) / 10,
+    grid: { bpm: Math.round(grid.bpm * 100) / 100, offset: first },
+    confidence: Math.max(0, Math.min(1, best.score / acf[0])),
+  };
 }
