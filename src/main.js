@@ -85,6 +85,7 @@ async function start() {
     music.onLoad = (deck, title, ok) => {
       say(ok ? `Loaded “${title}” into deck ${'AB'[deck]}. Press START/STOP to play it. (${audio.decks[deck].coverNote})` : audio.decks[deck].error, ok ? 7000 : 10000);
     };
+    if (chosenTracks) music.setTracks(chosenTracks);
     status.textContent = 'Starting camera + loading hand model…';
     tracker = await makeTracker(savedDelegate);
   } catch (err) {
@@ -98,7 +99,12 @@ async function start() {
   $('menuBtn').hidden = false;
   fit();
   stage.setQuality('low'); // always the light drawing mode: lower resolution, no blurred glows, overlay at ~30 fps
-  say('To play your own music: open the menu, choose “Music folder…”, then tap EJECT on a deck. (EJECT works with a pinch, a mouse click or a tap.)', 14000);
+  say(
+    chosenTracks?.length
+      ? `${chosenTracks.length} tracks ready. Point at EJECT under a deck and click (curl your fingertip toward the camera) to pick one. The demo loops are playing meanwhile.`
+      : 'Playing the two demo loops. To play your own music: open the ☰ menu (bottom left), choose “Music folder…”, then click EJECT on a deck.',
+    14000,
+  );
   addEventListener('resize', fit);
   addEventListener('orientationchange', () => setTimeout(fit, 300)); // phones report the new size a moment late
   togglePlay(0);
@@ -543,10 +549,19 @@ addEventListener('keydown', (e) => {
 });
 
 // ---- music library: choose a folder, then EJECT on a deck opens the track browser
+// The folder can be chosen on the first screen, before the app has started: the tracks wait until it has.
+let chosenTracks = null;
 function useTracks(tracks) {
-  music.setTracks(tracks);
+  chosenTracks = tracks;
+  music?.setTracks(tracks);
   $('musicBtn').textContent = tracks.length ? `Music folder… (${tracks.length})` : 'Music folder…';
-  say(tracks.length ? `${tracks.length} tracks found. Now tap or pinch EJECT on a deck to pick one.` : 'No audio files found there. Try another folder.', 9000);
+  // the first screen: a green tick when there is music, a clear note when there is not
+  $('stepMusic').classList.toggle('done', tracks.length > 0);
+  $('musicStatus').textContent = tracks.length
+    ? `✓ ${tracks.length} tracks found. After Start, point at EJECT under a deck to pick one.`
+    : 'No audio files found in that folder. Try another one, or skip this to play the demo loops.';
+  $('introMusic').textContent = tracks.length ? 'Choose another folder…' : 'Choose music folder…';
+  if (music) say(tracks.length ? `${tracks.length} tracks found. Now tap or pinch EJECT on a deck to pick one.` : 'No audio files found there. Try another folder.', 9000);
 }
 
 // Choosing a folder must come from a real click or tap (browsers require it), so this is a button, not a gesture.
@@ -568,6 +583,7 @@ async function chooseMusic() {
   fullscreen.restore();
 }
 $('musicBtn').addEventListener('click', chooseMusic);
+$('introMusic').addEventListener('click', chooseMusic);
 $('musicInput').addEventListener('change', (e) => {
   useTracks(tracksFromFileList(e.target.files));
   e.target.value = '';

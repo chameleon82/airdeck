@@ -25,6 +25,14 @@ const RELEASE_FRAMES = 3; // ambiguous "fingers a bit open" frames in a row befo
 const HARD_OPEN = 1.35; // ...but a clearly open hand (this multiple of the release threshold) lets go at once
 const LOOSE_RATIO = 1.15; // fingers that stay this much looser than the start threshold for LOOSE_FRAMES frames let go too,
 const LOOSE_FRAMES = 8; // so relaxing the pinch a little is enough to release, without opening the hand wide
+// A loose pinch (the other fingers straight: the thumb and index tips then rest further apart) reads higher than a firm one
+// and sits close to the release thresholds, so every grab remembers how tightly it was pinched (its lowest reading) and
+// its release thresholds sit that far above it instead of at the fixed values.
+const GRAB_HEADROOM = 0.22; // lets go when the reading rises this far above the grab's own firm level (if that is above the fixed threshold)
+const LOOSE_HEADROOM = 0.07;
+const APPLY_HEADROOM = 0.1;
+const BASE_CREEP = 0.004; // the remembered firm level rises this much per frame at most, so a slowly loosening pinch is still noticed
+const RELEASE_MAX = 0.62;
 const APPLY_LIMIT = 1.3; // a held control only follows the hand while the pinch is still this firm (so letting go never moves it)
 const HOLD_REACH = [0.6, 1.4]; // a held grab tolerates the hand drifting this far outside the reach limits
 // Touching a record is a different gesture from grabbing a control: a FLAT HAND, four fingers extended and held together,
@@ -571,25 +579,28 @@ export class GestureMapper {
         if (g.lostSince !== null && g.lostSince !== undefined && g.track === infos[best].track) this._resync(g, info, t); // back after a dropout: carry on from here, no jump
         g.lostSince = null;
         const r = info.pinchRatio;
-        if (r >= this.pinchOff) {
+        g.base = g.base === undefined ? r : Math.min(g.base + BASE_CREEP, r);
+        const off = Math.min(RELEASE_MAX, Math.max(this.pinchOff, g.base + GRAB_HEADROOM));
+        if (r >= off) {
           g.openFrames = (g.openFrames ?? 0) + 1;
-          if (r >= this.pinchOff * HARD_OPEN || g.openFrames >= RELEASE_FRAMES) {
+          if (r >= off * HARD_OPEN || g.openFrames >= RELEASE_FRAMES) {
             used.delete(best); // this hand is free again
-            this._released(g, t, `fingers opened (${r.toFixed(2)}, lets go above ${this.pinchOff.toFixed(2)})`);
+            this._released(g, t, `fingers opened (${r.toFixed(2)}, lets go above ${off.toFixed(2)})`);
             return false;
           }
           return true; // ambiguous frame: hold the control where it is, don't act on it
         }
         g.openFrames = 0;
         // fingers relaxed a little but not opened: let go after a short while
-        g.looseFrames = r >= this.pinchOn * LOOSE_RATIO ? (g.looseFrames ?? 0) + 1 : 0;
+        const loose = Math.max(this.pinchOn * LOOSE_RATIO, g.base + LOOSE_HEADROOM);
+        g.looseFrames = r >= loose ? (g.looseFrames ?? 0) + 1 : 0;
         if (g.looseFrames >= LOOSE_FRAMES) {
           used.delete(best);
-          this._released(g, t, `pinch relaxed (${r.toFixed(2)}, firm is under ${(this.pinchOn * LOOSE_RATIO).toFixed(2)})`);
+          this._released(g, t, `pinch relaxed (${r.toFixed(2)}, firm is under ${loose.toFixed(2)})`);
           return false;
         }
         // the control only follows the hand while the pinch is firm, so the finger movement of letting go can't move it
-        if (r < this.pinchOn * APPLY_LIMIT) this._apply(g, info, t);
+        if (r < Math.max(this.pinchOn * APPLY_LIMIT, g.base + APPLY_HEADROOM)) this._apply(g, info, t);
         return true;
       }
       g.lostSince ??= t;
@@ -621,7 +632,7 @@ export class GestureMapper {
       const ctl = remembered ?? this._pick(tr.p, pad, free, 'pinch');
       if (!ctl) return;
       used.add(i);
-      const g = { ctl, track: tr, fx: new OneEuro(), fy: new OneEuro(), lostSince: null };
+      const g = { ctl, track: tr, fx: new OneEuro(), fy: new OneEuro(), lostSince: null, base: info.pinchRatio }; // `base`: how tight this pinch is
       const pt = { x: g.fx.filter(info.point.x, t), y: g.fy.filter(info.point.y, t) };
       g.last = pt;
       if (ctl.kind === 'mode') {
@@ -926,7 +937,10 @@ export class GestureMapper {
       info.zone = tr.engaged ? 'ok' : tr.reach <= lo ? 'far' : 'near';
       // Four fingers together and extended (a flat hand), with hysteresis so a slightly loose hand doesn't flicker.
       tr.flat = info.fingers.extended && info.fingers.gap <= (tr.flat ? this.flatOff : this.flatOn);
-      info.flat = tr.flat;
+      // A flat hand only means something over a record (there is nothing to scratch anywhere else), and never while the
+      // thumb and index are pinching: a pinch with the other fingers straight must not be taken for a flat hand.
+      const overRecord = (this._platters ?? []).some((pl) => Math.hypot(tr.pad.x - pl.cx, tr.pad.y - pl.cy) <= pl.r * 1.15);
+      info.flat = tr.flat && overRecord && info.pinchRatio >= this.pinchOff;
       // Pressure: how far past the "surface" (the calibrated comfortable distance) the hand is pushed toward the camera.
       const cmFromSurface = this.surfaceCm - this.distanceCm(tr.reach); // positive when through the surface
       tr.pressure = clamp(cmFromSurface / TOUCH_DEPTH_CM, 0, 1);

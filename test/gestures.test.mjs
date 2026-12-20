@@ -2090,3 +2090,55 @@ test('all four fingers must be together to touch a record, and the touch point i
   const s = run(null, cx, cy);
   assert.ok(Math.abs(s.hands[0].track.pad.x - cx) < 6 && Math.abs(s.hands[0].track.pad.y - cy) < 6, `${JSON.stringify(s.hands[0].track.pad)}`);
 });
+
+test('a flat hand only counts over a record, and never while pinching (a pinch with straight fingers is not a flat hand)', () => {
+  const { cx, cy, r } = A.platter;
+  const flatAt = (x, y, edit) => {
+    const m = fresh();
+    let s;
+    for (let i = 0; i < 6; i++) {
+      const lm = flatHand(x, y, { reach: reachFor(0.3) });
+      edit?.(lm);
+      s = m.update([lm], i / FPS, view);
+    }
+    return s.hands[0];
+  };
+  assert.equal(flatAt(cx + r * 0.3, cy).flat, true, 'over the record');
+  const mixer = mid(L.mixer.panel);
+  assert.equal(flatAt(mixer.x, mixer.y).flat, false, 'over the mixer there is nothing to scratch');
+  const pinch = (lm) => (lm[4] = { ...lm[8] }); // the thumb meets the index tip; the other three fingers stay straight and together
+  const h = flatAt(cx + r * 0.3, cy, pinch);
+  assert.ok(h.pinchRatio < 0.3, `${h.pinchRatio}`);
+  assert.equal(h.flat, false, 'a pinch is not a flat hand, even over a record');
+  // and the pinch grabs a knob with the other fingers straight
+  const lo = knobAt(0, 'lo');
+  const m = fresh();
+  let s;
+  for (let i = 0; i < 4; i++) {
+    const lm = flatHand(lo.cx, lo.cy, { reach: reachFor(0.3) });
+    lm[4] = { ...lm[8] };
+    s = m.update([lm], i / FPS, view);
+  }
+  assert.equal(s.hands[0].flat, false);
+});
+
+test('a loose pinch (straight fingers) is held with headroom of its own: ordinary wobble does not drop it', () => {
+  const p = mid(L.mixer.xfader);
+  const run = (base, wobble, frames = 4) => {
+    const m = fresh();
+    m.update([gapHand(p.x, p.y, base)], 0, view);
+    let s;
+    for (let i = 1; i <= 6; i++) s = m.update([gapHand(p.x, p.y, base)], i / FPS, view);
+    for (let i = 7; i < 7 + frames; i++) s = m.update([gapHand(p.x, p.y, wobble)], i / FPS, view);
+    return s.active.has('xfader'); // right after the wobble (a released pinch would just grab again afterwards)
+  };
+  // a pinch that reads 0.25 and wobbles up to 0.41 for a few frames: above the fixed release level (0.39), but not for this pinch
+  assert.equal(run(0.23, 0.38), true, 'loose pinch survives a wobble');
+  // the same wobble on a firm pinch (reads 0.1) is a deliberate opening and lets go
+  assert.equal(run(0.1, 0.38), false, 'a firm pinch that opens this far is released');
+  // a real opening releases a loose pinch at once
+  const m = fresh();
+  m.update([gapHand(p.x, p.y, 0.23)], 0, view);
+  for (let i = 1; i <= 4; i++) m.update([gapHand(p.x, p.y, 0.23)], i / FPS, view);
+  assert.equal(m.update([gapHand(p.x, p.y, 0.9)], 5 / FPS, view).active.has('xfader'), false);
+});

@@ -214,8 +214,8 @@ export class Stage {
       const { cx, cy, r } = d.platter;
       const touch = state?.touch?.[i];
 
-      // a grabbed record gets a green ring
-      if (state?.grabbed[i]) {
+      // a grabbed record gets a green ring (while a hand touches it, the pressure ring is that ring: it turns green)
+      if (state?.grabbed[i] && !touch?.contact) {
         g.strokeStyle = ACTIVE;
         g.lineWidth = 3;
         if (!isLite()) {
@@ -452,16 +452,24 @@ export class Stage {
         }
       }
       // the four fingertips: green when they count as a flat hand (four fingers together and straight), amber if not
-      g.fillStyle = hand.flat ? ACTIVE : '#ffb347';
-      for (const k of [8, 12, 16, 20]) {
-        g.beginPath();
-        g.arc(hand.points[k].x, hand.points[k].y, 5 * u, 0, Math.PI * 2);
-        g.fill();
+      // (only over a record: that is the only place the hand shape matters, so the mixer stays uncluttered)
+      const overRecord = L.decks.some((dk) => Math.hypot(hand.track.pad.x - dk.platter.cx, hand.track.pad.y - dk.platter.cy) <= dk.platter.r * 1.15);
+      if (overRecord && !hand.pointing && hand.pinchRatio >= (state.pinchOff ?? 0.4)) {
+        g.fillStyle = hand.flat ? ACTIVE : '#ffb347';
+        for (const k of [8, 12, 16, 20]) {
+          g.beginPath();
+          g.arc(hand.points[k].x, hand.points[k].y, 5 * u, 0, Math.PI * 2);
+          g.fill();
+        }
       }
       // one cursor per hand, at the smoothed aim point (the same point that picks the control):
       // hollow white ring = open, solid green dot = pinching
-      const { x, y } = hand.track.p;
-      if (hand.pinchRatio < (state.pinchOn ?? 0.22)) {
+      // A flat hand has its marker where it touches (between the index and middle fingertips), and none at all while it is
+      // pressing a record: the record's pressure ring is the one circle then.
+      const flat = hand.flat && !hand.pointing;
+      if (hand.touchDeck !== undefined) continue;
+      const { x, y } = flat ? hand.track.pad : hand.track.p;
+      if (!flat && hand.pinchRatio < (state.pinchOn ?? 0.22)) {
         g.fillStyle = ACTIVE;
         g.beginPath();
         g.arc(x, y, 9 * u, 0, Math.PI * 2);

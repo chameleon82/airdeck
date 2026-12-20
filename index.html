@@ -24,6 +24,23 @@
     .intro-box { max-width: 640px; margin: 0 auto; padding: 20px 20px 16px; text-align: center; }
     .intro-box ul { text-align: left; line-height: 1.55; padding-left: 20px; }
     .intro-bar { position: sticky; bottom: 0; padding: 22px 16px calc(14px + env(safe-area-inset-bottom)); text-align: center; background: linear-gradient(to bottom, rgba(11,11,15,0), #0b0b0f 45%); }
+    .tagline { color: #b8bcc4; margin: 0 0 14px; }
+    .steps { list-style: none; padding: 0; margin: 14px 0; text-align: left; display: grid; gap: 12px; }
+    .steps > li { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12); border-radius: 12px; padding: 12px 16px; }
+    .steps h2 { font-size: 17px; margin: 0 0 6px; }
+    .steps h2 small { font-weight: 400; color: #9aa0a8; font-size: 13px; }
+    .steps p { margin: 6px 0; line-height: 1.45; color: #d7dae0; }
+    .steps .num { display: inline-block; width: 24px; height: 24px; border-radius: 12px; background: #e8503a; color: #fff; text-align: center; line-height: 24px; font-size: 14px; margin-right: 6px; }
+    .steps #stepMusic.done { border-color: rgba(76,255,138,0.7); }
+    .steps #stepMusic.done .num { background: #2fbf6c; }
+    #intro button.secondary { background: #2a2d34; border: 1px solid rgba(255,255,255,0.3); }
+    .step-status { font-size: 14px; }
+    #stepMusic.done .step-status { color: #4cff8a; }
+    .cheat { border-collapse: collapse; width: 100%; font-size: 14px; line-height: 1.4; }
+    .cheat td { padding: 5px 8px 5px 0; vertical-align: top; border-top: 1px solid rgba(255,255,255,0.08); }
+    .cheat td:first-child { white-space: nowrap; color: #ffd34c; }
+    .more { text-align: left; margin: 8px 0; }
+    .more summary { cursor: pointer; color: #9aa0a8; padding: 6px 0; }
     .mobile-tip { display: none; background: rgba(255,211,76,0.12); border: 1px solid rgba(255,211,76,0.5); border-radius: 10px; padding: 10px 14px; text-align: left; font-size: 14px; line-height: 1.45; }
     #rotate { display: none; position: fixed; inset: 0; z-index: 100; background: #0b0b0f; align-items: center; justify-content: center; text-align: center; padding: 24px; font-size: 20px; line-height: 1.4; }
     #rotate b { display: block; font-size: 52px; margin-bottom: 8px; }
@@ -92,7 +109,32 @@
   <div id="intro">
    <div class="intro-box">
     <h1>AirDeck</h1>
+    <p class="tagline">Touch-free DJ decks: two turntables and a mixer, played with your hands in front of the camera.</p>
     <p class="mobile-tip"><b>On a phone or tablet:</b> turn it to <b>landscape</b>, prop it up with the front camera facing you (or lay it flat, camera up), and hold your hands about <b>30 cm</b> from it. Use headphones or a speaker.</p>
+    <ol class="steps">
+      <li id="stepMusic">
+        <h2><span class="num">1</span> Choose your music <small>(or skip it to play with two demo loops)</small></h2>
+        <p>AirDeck plays the music on your device: pick the <b>folder</b> that holds your songs (MP3, M4A, FLAC, WAV…). Subfolders are included, and nothing is uploaded: your files stay on this device.</p>
+        <button id="introMusic" type="button" class="secondary">Choose music folder…</button>
+        <p id="musicStatus" class="step-status">No folder chosen: the demo loops will play.</p>
+      </li>
+      <li>
+        <h2><span class="num">2</span> Press Start and allow the camera</h2>
+        <p>Prop the device up so the camera sees you, wear headphones or use speakers, and hold your hands about <b>30 cm</b> from the camera, with both hands in view. Good light helps.</p>
+      </li>
+      <li>
+        <h2><span class="num">3</span> Play with your hands</h2>
+        <table class="cheat">
+          <tr><td><b>Load a track</b></td><td>point one finger at <b>EJECT</b> under a deck and curl the fingertip toward the camera (a click), then click a track in the list</td></tr>
+          <tr><td><b>Buttons</b></td><td>point one finger, then curl just the fingertip toward the camera, like tapping a key</td></tr>
+          <tr><td><b>Record</b></td><td>lay a flat hand (four fingers together) on it and push toward the camera: slow it, hold it, scratch it</td></tr>
+          <tr><td><b>Knobs</b></td><td>pinch (thumb and index) and twist your hand like a real knob</td></tr>
+          <tr><td><b>Faders, tempo</b></td><td>pinch and slide</td></tr>
+        </table>
+      </li>
+    </ol>
+    <details class="more">
+      <summary>More about the gestures and settings</summary>
     <ul>
       <li><b>Records:</b> lay a <b>flat hand</b> (four fingers together) over a record and push it a few centimetres <b>toward the camera</b>: the closer, the more pressure. Each deck has a <b>VINYL / BEND</b> key. In <b>BEND</b>, pressure slows the record and pushing it along speeds it up (±8%). In <b>VINYL</b>, a light touch drags it and a firm press holds it, so turning your hand scratches.</li>
       <li><b>Buttons</b> (START / STOP, EJECT, VINYL / BEND): <b>point one finger</b> (the others curled) over the deck, and the cursor moves down onto the buttons, so your hand can stay up by the record. Aim in front of the surface, then <b>curl just your index finger</b> toward the camera, like tapping a key (or push the hand forward), until the fingertip goes <b>through the surface</b>, to click. A <b>pinch</b> is for the tempo slider and the mixer's knobs and faders; the <b>flat hand</b> is for the record.</li>
@@ -103,6 +145,7 @@
       <li><b>Music:</b> open the menu and press <b>Music folder…</b> once to choose where your music is (a real click or tap is needed for that). Then open the track list with <b>EJECT</b> on a deck. To <b>click</b>, point one finger (the others curled) and <b>curl it toward the camera a few centimetres</b>, like tapping a key (jabbing the whole hand works too): a ring around your fingertip fills as you push in, and a ripple shows the click. Poke a track to load it. <b>Pinch and drag</b> the list to scroll, and poke <b>CLOSE</b> to leave. A pinch also still presses keys. A mouse or finger works on the list too.</li>
       <li>Keys 1 / 2 toggle play on deck A / B. Works best with a wide (16:9) camera and both hands in view.</li>
     </ul>
+    </details>
     <p id="status">Needs camera access and headphones/speakers. Best with good light.</p>
    </div>
    <div class="intro-bar"><button id="start">Start</button></div>

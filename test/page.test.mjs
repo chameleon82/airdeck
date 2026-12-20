@@ -120,3 +120,18 @@ test('the centre of the mixer can show the level meter or waveforms, chosen in t
   assert.match(main, /localStorage\.setItem\('center'/);
   assert.match(main, /stage\.center = centreSel\.value/);
 });
+
+test('the first screen explains the three steps, and music can be chosen before starting', () => {
+  const intro = html.slice(html.indexOf('id="intro"'), html.indexOf('id="fsBtn"'));
+  assert.match(intro, /class="steps"/);
+  assert.match(intro, /Choose your music/);
+  assert.match(intro, /id="introMusic"/);
+  assert.match(intro, /id="musicStatus"/);
+  assert.match(intro, /Press Start/);
+  assert.match(intro, /Play with your hands/);
+  assert.match(intro, /<details class="more">/);
+  const main = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  assert.match(main, /\$\('introMusic'\)\.addEventListener\('click', chooseMusic\)/);
+  assert.match(main, /if \(chosenTracks\) music\.setTracks\(chosenTracks\)/);
+  assert.match(main, /music\?\.setTracks\(tracks\)/);
+});
