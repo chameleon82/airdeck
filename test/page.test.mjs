@@ -104,3 +104,12 @@ test('the page has a favicon: a real .ico with 16, 32 and 48 pixel images', () =
   }
   assert.deepEqual(sizes, [16, 32, 48]);
 });
+
+test('BPM can be switched off (and is remembered), and the tempo readout still works without it', () => {
+  assert.match(html, /id="showBpm" type="checkbox"/);
+  const main = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  assert.match(main, /localStorage\.setItem\('bpm'/);
+  assert.match(main, /stage\.showBpm = showBpm\.checked/);
+  const scene = fs.readFileSync(new URL('../src/scene.js', import.meta.url), 'utf8');
+  assert.match(scene, /this\.showBpm \? decks\[i\]\?\.bpm : null/);
+});

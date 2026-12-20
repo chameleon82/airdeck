@@ -190,6 +190,7 @@
     <button id="musicBtn" title="Choose the folder with your music, then press EJECT on a deck to pick a track">Music folder…</button>
     <input id="musicInput" type="file" accept="audio/*" multiple webkitdirectory />
     <label class="reach" title="The line of numbers at the top left: frame rates, hand distances, pinch readings and warnings. Warnings still show when it is off."><input id="debug" type="checkbox" /> Debug info</label>
+    <label class="reach" title="Show each track's BPM next to the tempo change (an estimate for your own files). Off: ears only."><input id="showBpm" type="checkbox" /> BPM</label>
     <label class="reach" title="Show what each hand is doing, or why a grab is not happening"><input id="hints" type="checkbox" /> Hints</label>
     <label class="reach" title="Which engine runs the hand model. Auto = GPU on desktop; on phones GPU with a self-check that falls back to CPU if it finds no hands. If hands never appear, pick CPU.">Detector <select id="delegate"><option value="auto">Auto</option><option value="gpu">GPU</option><option value="cpu">CPU</option></select></label>
     <label class="reach" title="The locked distance of the virtual surface. Hover your pointer in front of it and go through it to click; press a flat hand through it to touch a record.">Surface <input id="surface" type="range" min="20" max="50" step="1" /> <span id="surfaceVal"></span> cm</label>

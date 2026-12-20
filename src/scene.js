@@ -96,6 +96,7 @@ export class Stage {
     this.w = 1;
     this.h = 1;
     this.hints = true; // per-hand status text next to the cursor
+    this.showBpm = true; // the BPM next to the tempo change
     this.ripples = []; // clicks that just happened: { x, y, t }, drawn as expanding rings
     this.dprCap = 2;
     this.overlayEvery = 0; // ms between redraws of the animated overlay (0 = every frame)
@@ -271,7 +272,10 @@ export class Stage {
       draw(`tempo${i}`, () => {
         g.font = `700 ${15 * u}px "DejaVu Sans Mono", Menlo, Consolas, monospace`;
         g.fillStyle = '#ffb347';
-        g.fillText(`${pitch >= 0 ? '+' : ''}${(pitch * 100).toFixed(1)}%`, mx, t.y1 + 27 * u);
+        // the tempo change, and (if switched on) the track's BPM at that speed: `~` marks an estimate
+        const bpm = this.showBpm ? decks[i]?.bpm : null;
+        const pct = `${pitch >= 0 ? '+' : ''}${(pitch * 100).toFixed(1)}%`;
+        g.fillText(bpm ? `${pct}  ·  ${decks[i].bpmExact ? '' : '~'}${(bpm * (1 + pitch)).toFixed(1)} BPM` : pct, mx, t.y1 + 27 * u);
       });
 
       draw(`play${i}`, () => drawStartStop(g, d.play, { on: playing?.[i], pressed: state?.active.has(`play${i}`), highlight: mark(`play${i}`) }));

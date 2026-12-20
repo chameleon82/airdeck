@@ -99,6 +99,8 @@ Releasing, or lifting your hand, lets go at once (a held record survives one or 
 
 **Tempo accuracy.** The tempo slider's accuracy follows your hand's distance from the camera: at the virtual surface or closer it follows your hand **one-to-one**; the farther in front of the surface your hand is, the less of its movement counts, down to **10%** at the far edge (8 cm in front of the surface). So pull your hand back for a small correction and push it forward for a big sweep.
 
+**BPM.** Under each tempo slider the amber readout shows the tempo change and, next to it, the track's BPM at that speed: `+2.3%  ·  ~126.9 BPM`. The demo loops are exact (120 and 126); for your own files the BPM is an **estimate** (marked `~`), made when the track loads from the loudness peaks of up to a minute of audio (`src/bpm.js`): it is accurate for a steady dance beat, but on loose or acoustic music it may be off, or half or double. Tick or untick **BPM** in the menu to show or hide it (saved in your browser) — switched off, only the percentage is shown, for DJs who work by ear.
+
 **Why did it let go?** With Hints ticked, a line at the top says why the last grab ended, for four seconds: `fingers opened (0.52, lets go above 0.40)`, `pinch relaxed`, `hand out of range (45 cm)` or `the camera lost the hand`. If a control keeps slipping away, that tells which it is.
 
 ## Gestures
@@ -136,6 +138,7 @@ The whole thing is drawn as one all-in-one device, in `src/skin.js`: a single br
 - `src/mixer.js` — pure mixer model (EQ dB mapping, crossfader curve, fader taper). Unit-tested.
 - `src/deck-worklet.js` — AudioWorklet with a fractional read head (forward and reverse) and rate smoothing.
 - `src/audio.js` — two decks, mixer graph (3-band EQ, faders, crossfader), demo tracks, file loading.
+- `src/bpm.js` — tempo estimate for a loaded track (onset curve + autocorrelation).
 - `src/hands.js` — webcam + MediaPipe Hand Landmarker.
 - `src/skin.js` — hardware look (Canvas 2D, no app state).
 - `src/scene.js` — Three.js platters between a static art layer and an animated overlay (controls, zones, hands).

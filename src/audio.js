@@ -1,4 +1,5 @@
 // Audio graph: two worklet decks -> per-channel 3-band EQ + fader -> crossfader gains -> master.
+import { estimateBpm } from './bpm.js';
 import { EQ_KEYS, eqDb, trimDb, dbToGain, colorFilter, crossfadeGains, faderGain, masterGain } from './mixer.js';
 
 export class Deck {
@@ -19,6 +20,8 @@ export class Deck {
     this.title = ''; // what is loaded, shown on the deck
     this.loadedAt = -Infinity; // when the last track was loaded from the library
     this.loading = null; // title of the track being decoded, while that is happening
+    this.bpm = null; // the loaded track's tempo (an estimate for your own files, exact for the demo loops), or null
+    this.bpmExact = false;
     this.error = null; // why the last load failed, if it did
     this._last = { grabbed: false, jogRate: 0, pitch: 0, nudge: 0, drag: 0 };
   }
@@ -49,6 +52,8 @@ export class Deck {
       const buffer = await this.ctx.decodeAudioData(await file.arrayBuffer());
       this.setPlaying(false);
       this.load(buffer);
+      this.bpm = estimateBpm([buffer.getChannelData(0)], buffer.sampleRate)?.bpm ?? null;
+      this.bpmExact = false;
       this.title = title;
       this.loadedAt = performance.now();
       return true;
@@ -159,8 +164,11 @@ export async function createAudio() {
   ]);
   decks[0].load(a);
   decks[1].load(b);
-  decks[0].title = 'Demo loop · 120 BPM';
-  decks[1].title = 'Demo loop · 126 BPM';
+  decks[0].title = 'Demo loop A';
+  decks[1].title = 'Demo loop B';
+  decks[0].bpm = 120;
+  decks[1].bpm = 126;
+  decks.forEach((d) => (d.bpmExact = true));
   return { ctx, mixer, decks };
 }
 

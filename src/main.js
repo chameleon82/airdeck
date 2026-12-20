@@ -136,7 +136,7 @@ function loop(now) {
     playing: decks.map((d) => d.playing),
     modes: mapper.platterMode,
     levels: mixer.levels(),
-    decks: decks.map((d) => ({ title: d.title, loading: d.loading, error: d.error, justLoaded: now - d.loadedAt < 2500 })),
+    decks: decks.map((d) => ({ title: d.title, loading: d.loading, error: d.error, justLoaded: now - d.loadedAt < 2500, bpm: d.bpm, bpmExact: d.bpmExact })),
     browser: browserView,
   });
   drawMs += 0.1 * (performance.now() - drawStart - drawMs);
@@ -494,6 +494,15 @@ surfaceInput.addEventListener('input', () => {
 });
 
 const hints = $('hints');
+// BPM next to the tempo change (off: ears only)
+const showBpm = $('showBpm');
+showBpm.checked = localStorage.getItem('bpm') !== '0';
+stage.showBpm = showBpm.checked;
+showBpm.addEventListener('change', () => {
+  stage.showBpm = showBpm.checked;
+  localStorage.setItem('bpm', showBpm.checked ? '1' : '0');
+});
+
 hints.checked = localStorage.getItem('hints') !== '0';
 stage.hints = hints.checked;
 hints.addEventListener('change', () => {
