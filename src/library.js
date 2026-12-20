@@ -32,7 +32,7 @@ export async function tracksFromDirectory(handle, { maxDepth = 6, maxTracks = 50
   const out = [];
   async function walk(dir, trail, depth) {
     for await (const entry of dir.values()) {
-      if (out.length >= maxTracks) return;
+      if (out.length >= maxTracks) break;
       if (entry.kind === 'file') {
         if (AUDIO_EXT.test(entry.name)) out.push(trackOf(await entry.getFile(), trail.join(' / ')));
       } else if (entry.kind === 'directory' && depth < maxDepth && !entry.name.startsWith('.')) {

@@ -4,7 +4,8 @@ import { HandPainter, pressureColor } from './handdraw.js';
 import { meterSegments } from './mixer.js';
 import { drawBackground, drawKnob, drawCap, drawStartStop, drawKey, drawMeter, drawEject, drawDeckDisplay, drawBrowser, setLite, isLite } from './skin.js';
 
-function makePlatterTexture() {
+// `cover`: the track's picture (drawable), shown on the record's label instead of the plain orange-red one
+function makePlatterTexture(cover = null) {
   const size = 1024;
   const c = document.createElement('canvas');
   c.width = c.height = size;
@@ -52,12 +53,28 @@ function makePlatterTexture() {
   }
 
   // label with a marker so the angle is readable
+  const labelR = mid * 0.3;
   g.fillStyle = '#e8503a';
   g.beginPath();
-  g.arc(mid, mid, mid * 0.3, 0, Math.PI * 2);
+  g.arc(mid, mid, labelR, 0, Math.PI * 2);
   g.fill();
-  g.fillStyle = '#fff';
-  g.fillRect(mid - 6, mid - mid * 0.3, 12, mid * 0.14);
+  if (cover) {
+    // the cover, cropped square from its middle and clipped to the label
+    const side = Math.min(cover.width, cover.height);
+    g.save();
+    g.beginPath();
+    g.arc(mid, mid, labelR, 0, Math.PI * 2);
+    g.clip();
+    g.drawImage(cover, (cover.width - side) / 2, (cover.height - side) / 2, side, side, mid - labelR, mid - labelR, labelR * 2, labelR * 2);
+    g.restore();
+    g.strokeStyle = 'rgba(0,0,0,0.55)';
+    g.lineWidth = 4;
+    g.beginPath();
+    g.arc(mid, mid, labelR, 0, Math.PI * 2);
+    g.stroke();
+  }
+  g.fillStyle = cover ? 'rgba(255,255,255,0.9)' : '#fff';
+  g.fillRect(mid - 6, mid - labelR, 12, mid * 0.14);
   g.fillStyle = '#111';
   g.beginPath();
   g.arc(mid, mid, 10, 0, Math.PI * 2);
@@ -87,9 +104,8 @@ export class Stage {
     this.overlay = overlayCanvas;
     this.g = overlayCanvas.getContext('2d');
     const geometry = new THREE.CircleGeometry(1, 96);
-    const material = new THREE.MeshBasicMaterial({ map: makePlatterTexture(), transparent: true });
     this.platters = [0, 1].map(() => {
-      const mesh = new THREE.Mesh(geometry, material);
+      const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map: makePlatterTexture(), transparent: true }));
       this.scene.add(mesh);
       return mesh;
     });
@@ -101,6 +117,14 @@ export class Stage {
     this.dprCap = 2;
     this.overlayEvery = 0; // ms between redraws of the animated overlay (0 = every frame)
     this._lastOverlay = 0;
+  }
+
+  // Put a track's cover picture on a record's label (null: the plain label again).
+  setCover(deck, cover) {
+    const material = this.platters[deck].material;
+    material.map?.dispose();
+    material.map = makePlatterTexture(cover);
+    material.needsUpdate = true;
   }
 
   addRipple(x, y) {

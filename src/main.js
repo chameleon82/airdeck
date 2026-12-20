@@ -126,6 +126,14 @@ function loop(now) {
     mixer.apply(state.mixer);
   }
 
+  // a newly loaded track's cover goes onto its record's label
+  decks.forEach((d, i) => {
+    if (d.cover !== shownCover[i]) {
+      shownCover[i] = d.cover;
+      stage.setCover(i, d.cover);
+    }
+  });
+
   const browserView = music.renderState();
   if (browserView) browserView.loading = decks[music.browser.deck].loading;
   const drawStart = performance.now();
@@ -244,6 +252,7 @@ const cp = {
 };
 const cpCtx = cp.hand.getContext('2d');
 let calib = null;
+const shownCover = [null, null]; // the cover pictures currently on the records' labels
 const deg = (rad) => `${Math.abs((rad * 180) / Math.PI).toFixed(0)}°`;
 const CP_TITLES = {
   distance: 'Hold both hands flat, index and middle fingers straight and together, where you want the virtual surface: the plane you will click through',

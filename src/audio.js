@@ -1,5 +1,6 @@
 // Audio graph: two worklet decks -> per-channel 3-band EQ + fader -> crossfader gains -> master.
 import { estimateBpm } from './bpm.js';
+import { extractCover, loadCoverImage } from './cover.js';
 import { EQ_KEYS, eqDb, trimDb, dbToGain, colorFilter, crossfadeGains, faderGain, masterGain } from './mixer.js';
 
 export class Deck {
@@ -22,6 +23,7 @@ export class Deck {
     this.loading = null; // title of the track being decoded, while that is happening
     this.bpm = null; // the loaded track's tempo (an estimate for your own files, exact for the demo loops), or null
     this.bpmExact = false;
+    this.cover = null; // the loaded track's cover picture (an ImageBitmap) for the record's label, or null
     this.error = null; // why the last load failed, if it did
     this._last = { grabbed: false, jogRate: 0, pitch: 0, nudge: 0, drag: 0 };
   }
@@ -55,6 +57,11 @@ export class Deck {
       this.bpm = estimateBpm([buffer.getChannelData(0)], buffer.sampleRate)?.bpm ?? null;
       this.bpmExact = false;
       this.title = title;
+      this.cover?.close?.();
+      this.cover = null;
+      // the picture inside the file, if there is one (otherwise the label stays as it is); the track is loaded either way
+      const art = await extractCover(file);
+      if (art) this.cover = await loadCoverImage(art);
       this.loadedAt = performance.now();
       return true;
     } catch (err) {
