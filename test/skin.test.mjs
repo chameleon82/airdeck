@@ -80,3 +80,42 @@ test('the lite flag can be read back', () => {
   skin.setLite(false);
   assert.equal(skin.isLite(), false);
 });
+
+test('the deck display draws every state without throwing and shows the right text', () => {
+  const L = layout(1280, 720);
+  const drawn = [];
+  const g = fakeContext();
+  const proxy = new Proxy(g, {
+    get(t, k) {
+      if (k === 'fillText') return (str) => drawn.push(str);
+      return t[k];
+    },
+  });
+  skin.drawDeckDisplay(proxy, L.decks[0].display, { deck: 'A', text: 'My Track', kind: 'idle' });
+  skin.drawDeckDisplay(proxy, L.decks[0].display, { deck: 'A', text: 'My Track', kind: 'loaded' });
+  skin.drawDeckDisplay(proxy, L.decks[1].display, { deck: 'B', text: "can't load x", kind: 'error' });
+  skin.drawDeckDisplay(proxy, L.decks[1].display, { deck: 'B', text: 'loading y…', kind: 'loading' });
+  assert.equal(drawn.length, 4);
+  assert.match(drawn[0], /^A\s+·\s+My Track$/);
+  assert.match(drawn[1], /✓ LOADED/);
+  assert.match(drawn[2], /can't load x/);
+});
+
+test('a very long track name is cut with an ellipsis instead of overflowing', () => {
+  const L = layout(1280, 720);
+  const widths = [];
+  const g = fakeContext();
+  g.measureText = (s) => ({ width: s.length * 8 }); // 8 px per character
+  const out = [];
+  const proxy = new Proxy(g, {
+    get(t, k) {
+      if (k === 'measureText') return t.measureText;
+      if (k === 'fillText') return (str) => out.push(str);
+      return t[k];
+    },
+  });
+  const w = L.decks[0].display.x1 - L.decks[0].display.x0;
+  skin.drawDeckDisplay(proxy, L.decks[0].display, { deck: 'A', text: 'x'.repeat(300), kind: 'idle' });
+  assert.ok(out[0].endsWith('…'));
+  assert.ok(out[0].length * 8 <= w - 16 + 8, `${out[0].length} chars for ${w}px`);
+});

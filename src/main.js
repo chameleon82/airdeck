@@ -4,6 +4,8 @@ import { createTracker } from './hands-worker.js';
 import { GestureMapper, analyzeHand, NEAR_CM, FAR_CM } from './gestures.js';
 import { Calibration, CLOSED_ZONE_MAX, OPEN_ZONE_MIN, TWIST_TARGET } from './calibration.js';
 import { Stage } from './scene.js';
+import { MusicController } from './music.js';
+import { tracksFromDirectory, tracksFromFileList, trackTitle } from './library.js';
 
 const $ = (id) => document.getElementById(id);
 const video = $('video');
@@ -16,6 +18,19 @@ const mapper = new GestureMapper();
 const stage = new Stage($('bg'), $('gl'), $('overlay'));
 
 let audio = null;
+let music = null; // the library and the on-screen track browser (created with the audio)
+let noteText = '';
+let noteUntil = 0;
+const toastEl = $('toast');
+let toastTimer = 0;
+const say = (msg, ms = 7000) => {
+  noteText = msg;
+  noteUntil = performance.now() + ms;
+  toastEl.textContent = msg;
+  toastEl.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (toastEl.hidden = true), ms);
+};
 let state = null;
 let fps = 0;
 let lastDetect = 0;
@@ -41,13 +56,10 @@ function togglePlay(i) {
 }
 
 const coarse = matchMedia('(pointer: coarse)').matches;
-// Where the hand model runs: 'auto' = a background thread on phones, the main thread elsewhere.
-const savedThreading = ['auto', 'worker', 'main'].includes(localStorage.getItem('threading')) ? localStorage.getItem('threading') : 'auto';
-const makeTracker = (threading, pref) =>
+// The hand model always runs on a background thread (the main thread is only a fallback if that can't start).
+const makeTracker = (pref) =>
   createTracker(video, {
-    threading,
     pref,
-    coarse,
     verdict: localStorage.getItem('gpuVerdict'),
     onVerdict: (v) => localStorage.setItem('gpuVerdict', v),
   });
@@ -67,8 +79,13 @@ async function start() {
   try {
     status.textContent = 'Rendering demo tracks…';
     audio = await createAudio();
+    music = new MusicController({ decks: audio.decks, size: () => ({ w: stage.w, h: stage.h }) });
+    music.onLoad = (deck, title, ok) => {
+      $(`play${deck}`).textContent = `Play ${'AB'[deck]}`;
+      say(ok ? `Loaded “${title}” into deck ${'AB'[deck]}. Press START/STOP to play it.` : audio.decks[deck].error, ok ? 6000 : 10000);
+    };
     status.textContent = 'Starting camera + loading hand model…';
-    tracker = await makeTracker(savedThreading, savedDelegate);
+    tracker = await makeTracker(savedDelegate);
   } catch (err) {
     console.error(err);
     status.textContent = `Error: ${err.message}`;
@@ -79,7 +96,8 @@ async function start() {
   $('controls').hidden = false;
   $('menuBtn').hidden = false;
   fit();
-  applyQuality();
+  stage.setQuality('low'); // always the light drawing mode: lower resolution, no blurred glows, overlay at ~30 fps
+  say('To play your own music: open the menu, choose “Music folder…”, then tap EJECT on a deck. (EJECT works with a pinch, a mouse click or a tap.)', 14000);
   addEventListener('resize', fit);
   addEventListener('orientationchange', () => setTimeout(fit, 300)); // phones report the new size a moment late
   togglePlay(0);
@@ -95,14 +113,19 @@ function loop(now) {
   if (detected && !calib) {
     fps += 0.1 * (1000 / Math.max(now - lastDetect, 1) - fps);
     lastDetect = now;
+    mapper.browser = music.mapperView(); // while the track browser is open, hands only act on it
     state = mapper.update(detected.landmarks, now / 1000, { w: stage.w, h: stage.h }, detected.world);
+    music.applyUi(state.ui);
     decks.forEach((deck, i) => {
+      if (state.presses.eject[i]) music.openFor(i);
       if (state.presses.play[i]) togglePlay(i);
       deck.control({ grabbed: state.grabbed[i], jogRate: state.jogRate[i], pitch: state.pitch[i], nudge: state.nudge[i] });
     });
     mixer.apply(state.mixer);
   }
 
+  const browserView = music.renderState();
+  if (browserView) browserView.loading = decks[music.browser.deck].loading;
   const drawStart = performance.now();
   if (!inset.hidden) drawInset();
   stage.render({
@@ -110,6 +133,8 @@ function loop(now) {
     state,
     playing: decks.map((d) => d.playing),
     levels: mixer.levels(),
+    decks: decks.map((d) => ({ title: d.title, loading: d.loading, error: d.error, justLoaded: now - d.loadedAt < 2500 })),
+    browser: browserView,
   });
   drawMs += 0.1 * (performance.now() - drawStart - drawMs);
   loopFps += 0.1 * (1000 / Math.max(now - lastLoop, 1) - loopFps);
@@ -123,7 +148,7 @@ function loop(now) {
     `${tracker.label ?? '…'} f${tracker.stats.frames}/h${tracker.stats.withHands} · cam ${fps.toFixed(0)} fps · infer ${tracker.inferMs.toFixed(0)} ms · draw ${drawMs.toFixed(0)} ms @${loopFps.toFixed(0)} fps · dist ${reaches || '-'} · pinch ${pinches || '-'} (on <${mapper.pinchOn.toFixed(2)}) · ` +
     decks
       .map((d, i) => `${'AB'[i]} ${d.rate.toFixed(2)}x ${((state?.pitch[i] ?? 0) * 100).toFixed(1)}%${state?.grabbed[i] ? ' GRAB' : ''}`)
-      .join(' · ') + warn + (tracker.note ? ` · ℹ ${tracker.note}` : '');
+      .join(' · ') + warn + (tracker.note ? ` · ℹ ${tracker.note}` : '') + (noteText && now < noteUntil ? ` · ♪ ${noteText}` : '');
 }
 
 // Margin: the screen shows only the central crop of the camera frame (see DEFAULT_MARGIN in gestures.js)
@@ -402,29 +427,6 @@ delegateSel.addEventListener('change', () => {
   tracker.setDelegate(delegateSel.value).catch((err) => console.error(err));
 });
 
-// Quality: 'auto' = low on phones (coarse pointer), high elsewhere. Low trades sharpness for speed.
-const qualitySel = $('quality');
-qualitySel.value = localStorage.getItem('quality') ?? 'auto';
-const applyQuality = () => stage.setQuality(qualitySel.value === 'auto' ? (coarse ? 'low' : 'high') : qualitySel.value);
-qualitySel.addEventListener('change', () => {
-  localStorage.setItem('quality', qualitySel.value);
-  applyQuality();
-});
-
-const threadingSel = $('threading');
-threadingSel.value = savedThreading;
-threadingSel.addEventListener('change', async () => {
-  localStorage.setItem('threading', threadingSel.value);
-  const old = tracker;
-  try {
-    tracker = await makeTracker(threadingSel.value, delegateSel.value);
-    old.dispose?.();
-  } catch (err) {
-    console.error(err);
-    tracker.error = `could not switch: ${err.message}`;
-  }
-});
-
 const hints = $('hints');
 hints.checked = localStorage.getItem('hints') !== '0';
 stage.hints = hints.checked;
@@ -439,11 +441,60 @@ $('menuBtn').addEventListener('click', () => $('controls').classList.toggle('ope
   $(`play${i}`).addEventListener('click', () => togglePlay(i));
   $(`file${i}`).addEventListener('change', async (e) => {
     const f = e.target.files[0];
-    if (f) await audio.decks[i].loadFile(f);
+    if (f) music.onLoad(i, trackTitle(f.name), await audio.decks[i].loadTrack(f, trackTitle(f.name)));
+    e.target.value = '';
   });
 });
 addEventListener('keydown', (e) => {
   if (!audio || $('controls').hidden) return;
   if (e.key === '1') togglePlay(0);
   if (e.key === '2') togglePlay(1);
+});
+
+// ---- music library: choose a folder, then EJECT on a deck opens the track browser
+function useTracks(tracks) {
+  music.setTracks(tracks);
+  $('musicBtn').textContent = tracks.length ? `Music folder… (${tracks.length})` : 'Music folder…';
+  say(tracks.length ? `${tracks.length} tracks found. Now tap or pinch EJECT on a deck to pick one.` : 'No audio files found there. Try another folder.', 9000);
+}
+
+// Choosing a folder must come from a real click or tap (browsers require it), so this is a button, not a gesture.
+async function chooseMusic() {
+  if (typeof showDirectoryPicker !== 'function') {
+    $('musicInput').click(); // browsers without the folder picker: a folder or multi-file chooser instead
+    return;
+  }
+  let dir;
+  try {
+    dir = await showDirectoryPicker({ id: 'airdeck-music', mode: 'read' });
+  } catch (err) {
+    if (err.name !== 'AbortError') say(`could not open the folder: ${err.message}`, 10000);
+    return;
+  }
+  say('reading the folder…');
+  useTracks(await tracksFromDirectory(dir));
+}
+$('musicBtn').addEventListener('click', chooseMusic);
+$('musicInput').addEventListener('change', (e) => {
+  useTracks(tracksFromFileList(e.target.files));
+  e.target.value = '';
+});
+
+// mouse / touch / keyboard on the track browser (hands are the main way, these are a convenience)
+const overlayEl = $('overlay');
+overlayEl.addEventListener('pointerdown', (e) => {
+  if (!music) return;
+  if (music.pointerDown(e.offsetX, e.offsetY)) {
+    overlayEl.setPointerCapture(e.pointerId);
+    return;
+  }
+  const hit = music.tapDevice(e.offsetX, e.offsetY); // a click or tap on EJECT / START-STOP
+  if (hit?.kind === 'play') togglePlay(hit.deck);
+});
+overlayEl.addEventListener('pointermove', (e) => music?.pointerMove(e.offsetX, e.offsetY));
+overlayEl.addEventListener('pointerup', (e) => music?.pointerUp(e.offsetX, e.offsetY));
+overlayEl.addEventListener('wheel', (e) => music?.wheel(e.deltaY) && e.preventDefault(), { passive: false });
+addEventListener('keydown', (e) => {
+  if (music?.key(e.code)) e.preventDefault();
+  else if (audio && !$('controls').hidden && (e.key === '3' || e.key === '4')) music?.openFor(e.key === '3' ? 0 : 1);
 });

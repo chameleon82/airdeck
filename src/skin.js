@@ -4,6 +4,7 @@
 // Only the CanvasRenderingContext2D API is used, so it also renders in node for visual checks.
 
 const TAU = Math.PI * 2;
+const FONT = '"Helvetica Neue", Helvetica, Arial, sans-serif';
 const GLOW = { active: '#4cff8a', hover: '#ffd34c' };
 
 const rr = (g, x, y, w, h, r) => {
@@ -481,4 +482,176 @@ export function drawMeter(g, m, lit) {
       g.restore();
     }
   });
+}
+
+// ---------------------------------------------------------------- eject key and the track browser
+
+// Shorten `str` with an ellipsis so it fits `maxW` pixels in the current font.
+function fitText(g, str, maxW) {
+  if (g.measureText(str).width <= maxW) return str;
+  let s = str;
+  while (s.length > 1 && g.measureText(`${s}…`).width > maxW) s = s.slice(0, -1);
+  return `${s}…`;
+}
+
+// The small display under each deck: what is loaded. `kind` is 'idle', 'loading', 'loaded' (flashes green for a moment
+// after a new track arrives) or 'error'.
+export function drawDeckDisplay(g, rect, { deck, text: label, kind = 'idle' }) {
+  const w = rect.x1 - rect.x0;
+  const h = rect.y1 - rect.y0;
+  const color = { idle: '#ffb347', loading: '#ffd34c', loaded: '#4cff8a', error: '#ff7a7a' }[kind];
+  rr(g, rect.x0, rect.y0, w, h, 6);
+  g.fillStyle = kind === 'loaded' ? 'rgba(20,60,34,0.95)' : '#07080a';
+  g.fill();
+  g.strokeStyle = kind === 'idle' ? 'rgba(255,255,255,0.14)' : color;
+  g.lineWidth = kind === 'idle' ? 1 : 2;
+  g.stroke();
+  const px = Math.max(9, h * 0.5);
+  g.font = `700 ${px}px ${FONT}`;
+  const prefix = kind === 'loaded' ? `${deck}  ✓ LOADED  ·  ` : `${deck}  ·  `;
+  const fits = (str) => g.measureText(str).width <= w - 16;
+  let s = `${prefix}${label}`;
+  if (!fits(s)) {
+    let n = label.length;
+    while (n > 1 && !fits(`${prefix}${label.slice(0, n)}…`)) n--;
+    s = `${prefix}${label.slice(0, n)}…`;
+  }
+  text(g, s, rect.x0 + w / 2, rect.y0 + h / 2 + 1, px, { color, weight: '700', spacing: 0.3 });
+}
+
+// EJECT key next to START/STOP: the classic triangle-over-a-bar symbol.
+export function drawEject(g, rect, { highlight = null, pressed = false } = {}) {
+  const w = rect.x1 - rect.x0;
+  const h = rect.y1 - rect.y0;
+  const cx = rect.x0 + w / 2;
+  g.save();
+  shadow(g, 'rgba(0,0,0,0.7)', 5, 2);
+  rr(g, rect.x0, rect.y0, w, h, 6);
+  g.fillStyle = lin(g, 0, rect.y0, 0, rect.y1, pressed ? [[0, '#202227'], [1, '#34363c']] : [[0, '#4a4d54'], [0.5, '#2d2f35'], [1, '#202227']]);
+  g.fill();
+  g.restore();
+  rr(g, rect.x0, rect.y0, w, h, 6);
+  g.strokeStyle = 'rgba(255,255,255,0.14)';
+  g.lineWidth = 1;
+  g.stroke();
+  // the symbol
+  const s = h * 0.2;
+  g.fillStyle = '#e9ebee';
+  g.beginPath();
+  g.moveTo(cx, rect.y0 + h * 0.2);
+  g.lineTo(cx + s * 1.1, rect.y0 + h * 0.2 + s * 1.2);
+  g.lineTo(cx - s * 1.1, rect.y0 + h * 0.2 + s * 1.2);
+  g.closePath();
+  g.fill();
+  g.fillRect(cx - s * 1.1, rect.y0 + h * 0.2 + s * 1.45, s * 2.2, s * 0.5);
+  text(g, 'EJECT', cx, rect.y0 + h * 0.82, Math.max(7, h * 0.2), { spacing: 1 });
+  glow(g, highlight, () => rr(g, rect.x0 - 2, rect.y0 - 2, w + 4, h + 4, 8));
+}
+
+// The virtual track browser, drawn over the whole device while it is open.
+//  geo: layout(w, h).browser; ui: { deckName, tracks, scroll, hoverRow, loadedTitle, loading, mark(id) }
+export function drawBrowser(g, w, h, geo, ui) {
+  const { panel: p, list, rowH, buttons } = geo;
+  const u = h / 720;
+  g.fillStyle = 'rgba(4,5,7,0.74)';
+  g.fillRect(0, 0, w, h);
+
+  g.save();
+  shadow(g, 'rgba(0,0,0,0.8)', 30 * u, 8 * u);
+  rr(g, p.x0, p.y0, p.x1 - p.x0, p.y1 - p.y0, 16 * u);
+  g.fillStyle = lin(g, 0, p.y0, 0, p.y1, [[0, '#24262b'], [1, '#131417']]);
+  g.fill();
+  g.restore();
+  rr(g, p.x0, p.y0, p.x1 - p.x0, p.y1 - p.y0, 16 * u);
+  g.strokeStyle = 'rgba(255,255,255,0.16)';
+  g.lineWidth = 1.5;
+  g.stroke();
+
+  // header
+  text(g, `LOAD A TRACK INTO DECK ${ui.deckName}`, p.x0 + 24 * u, p.y0 + 28 * u, 17 * u, { align: 'left', weight: '800', spacing: 1.5, color: '#fff' });
+  text(g, ui.tracks.length ? `${ui.tracks.length} tracks` : 'no music yet', p.x0 + 24 * u, p.y0 + 58 * u, 12 * u, { align: 'left', color: 'rgba(255,255,255,0.5)' });
+  const key = (rect, label, id) => {
+    rr(g, rect.x0, rect.y0, rect.x1 - rect.x0, rect.y1 - rect.y0, 8 * u);
+    g.fillStyle = lin(g, 0, rect.y0, 0, rect.y1, [[0, '#4a4d54'], [1, '#26282d']]);
+    g.fill();
+    g.strokeStyle = 'rgba(255,255,255,0.18)';
+    g.lineWidth = 1;
+    g.stroke();
+    glow(g, ui.mark(id), () => rr(g, rect.x0 - 2, rect.y0 - 2, rect.x1 - rect.x0 + 4, rect.y1 - rect.y0 + 4, 10 * u));
+    if (label) text(g, label, (rect.x0 + rect.x1) / 2, (rect.y0 + rect.y1) / 2, 14 * u, { weight: '800', spacing: 1 });
+  };
+  key(buttons.close, 'CLOSE', 'm:close');
+
+  // list
+  rr(g, list.x0, list.y0, list.x1 - list.x0, list.y1 - list.y0, 10 * u);
+  g.fillStyle = 'rgba(0,0,0,0.35)';
+  g.fill();
+  g.save();
+  rr(g, list.x0, list.y0, list.x1 - list.x0, list.y1 - list.y0, 10 * u);
+  g.clip();
+  const first = Math.max(0, Math.floor(ui.scroll));
+  const last = Math.min(ui.tracks.length - 1, Math.ceil(ui.scroll + geo.visible));
+  for (let i = first; i <= last; i++) {
+    const y = list.y0 + (i - ui.scroll) * rowH;
+    const t = ui.tracks[i];
+    const hot = i === ui.hoverRow;
+    if (hot || i % 2) {
+      g.fillStyle = hot ? 'rgba(255,211,76,0.2)' : 'rgba(255,255,255,0.035)';
+      g.fillRect(list.x0, y, list.x1 - list.x0, rowH);
+    }
+    if (hot) {
+      g.strokeStyle = '#ffd34c';
+      g.lineWidth = 2;
+      g.strokeRect(list.x0 + 1, y + 1, list.x1 - list.x0 - 2, rowH - 2);
+    }
+    g.font = `600 ${rowH * 0.34}px ${FONT}`;
+    const left = list.x0 + 16 * u;
+    const numW = 44 * u;
+    const loaded = ui.loadedTitle && t.title === ui.loadedTitle;
+    text(g, loaded ? '▶' : String(i + 1).padStart(2, '0'), left, y + rowH * 0.5, rowH * 0.3, { align: 'left', color: loaded ? '#4cff8a' : 'rgba(255,255,255,0.4)', weight: '700' });
+    g.font = `600 ${rowH * 0.36}px ${FONT}`;
+    const folderW = t.folder ? Math.min((list.x1 - list.x0) * 0.3, 190 * u) : 0;
+    const title = fitText(g, t.title, list.x1 - list.x0 - numW - 32 * u - folderW);
+    text(g, title, left + numW, y + rowH * 0.5, rowH * 0.36, { align: 'left', color: loaded ? '#4cff8a' : '#f2f3f5', weight: '600', spacing: 0 });
+    if (t.folder) {
+      g.font = `500 ${rowH * 0.26}px ${FONT}`;
+      text(g, fitText(g, t.folder, folderW - 8 * u), list.x1 - 14 * u, y + rowH * 0.5, rowH * 0.26, { align: 'right', color: 'rgba(255,255,255,0.4)', weight: '500', spacing: 0 });
+    }
+  }
+  g.restore();
+
+  if (!ui.tracks.length) {
+    text(g, 'No music loaded yet', (list.x0 + list.x1) / 2, (list.y0 + list.y1) / 2 - 18 * u, 20 * u, { weight: '700', color: 'rgba(255,255,255,0.8)' });
+    text(g, "Open the menu (☰ / bottom left) and choose 'Music folder…'", (list.x0 + list.x1) / 2, (list.y0 + list.y1) / 2 + 14 * u, 14 * u, { color: 'rgba(255,255,255,0.55)' });
+  }
+
+  // page buttons and the scroll bar between them
+  const bx = (buttons.up.x0 + buttons.up.x1) / 2;
+  key(buttons.up, '▲', 'm:up');
+  key(buttons.down, '▼', 'm:down');
+  const trackTop = buttons.up.y1 + 10 * u;
+  const trackBottom = buttons.down.y0 - 10 * u;
+  rr(g, bx - 3 * u, trackTop, 6 * u, trackBottom - trackTop, 3 * u);
+  g.fillStyle = 'rgba(255,255,255,0.1)';
+  g.fill();
+  const maxScroll = Math.max(0, ui.tracks.length - geo.visible);
+  const thumbH = ui.tracks.length ? Math.max(24 * u, ((trackBottom - trackTop) * Math.min(1, geo.visible / ui.tracks.length))) : trackBottom - trackTop;
+  const thumbY = trackTop + (maxScroll ? (ui.scroll / maxScroll) * (trackBottom - trackTop - thumbH) : 0);
+  if (ui.tracks.length > geo.visible) {
+    rr(g, bx - 4 * u, thumbY, 8 * u, thumbH, 4 * u);
+    g.fillStyle = '#ffd34c';
+    g.fill();
+  }
+
+  text(g, 'Pinch a track to load it  ·  pinch and drag to scroll', (p.x0 + p.x1) / 2, p.y1 - 22 * u, 12 * u, { color: 'rgba(255,255,255,0.5)' });
+  if (ui.loading) {
+    rr(g, p.x0 + 60 * u, (p.y0 + p.y1) / 2 - 36 * u, p.x1 - p.x0 - 120 * u, 72 * u, 12 * u);
+    g.fillStyle = 'rgba(8,9,11,0.95)';
+    g.fill();
+    g.strokeStyle = '#ffd34c';
+    g.lineWidth = 2;
+    g.stroke();
+    g.font = `700 ${18 * u}px ${FONT}`;
+    text(g, fitText(g, `Loading ${ui.loading}…`, p.x1 - p.x0 - 160 * u), (p.x0 + p.x1) / 2, (p.y0 + p.y1) / 2, 18 * u, { weight: '700', color: '#ffd34c', spacing: 0 });
+  }
 }

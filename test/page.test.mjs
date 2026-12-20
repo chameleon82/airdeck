@@ -57,3 +57,13 @@ test('phones start fullscreen/landscape from the Start tap and use a lighter cam
   const create = audio.slice(audio.indexOf('export async function createAudio'));
   assert.ok(create.indexOf('ctx.resume()') > create.indexOf('new AudioContext') && create.indexOf('ctx.resume()') < create.indexOf('await'), 'audio resumed synchronously in the tap');
 });
+
+test('there are no Threading or Quality settings: the detector is always in the background and drawing is always light', () => {
+  assert.doesNotMatch(html, /id="threading"/);
+  assert.doesNotMatch(html, /id="quality"/);
+  const main = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  assert.match(main, /stage\.setQuality\('low'\)/);
+  assert.doesNotMatch(main, /threadingSel|qualitySel|savedThreading/);
+  const worker = fs.readFileSync(new URL('../src/hands-worker.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(worker, /threading\s*[=:]/);
+});

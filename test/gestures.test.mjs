@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { GestureMapper, analyzeHand, buildControls, controlName, layout, NOMINAL_OMEGA, PITCH_RANGE, calibratePinch, DEFAULT_MIN_REACH, DEFAULT_MAX_REACH, DEFAULT_REF_REACH, NEAR_CM, FAR_CM, REF_CM, DEFAULT_MARGIN, BRAKE_MAX, SPIN_MAX } from '../src/gestures.js';
+import { GestureMapper, analyzeHand, buildControls, rowAt, controlName, layout, NOMINAL_OMEGA, PITCH_RANGE, calibratePinch, DEFAULT_MIN_REACH, DEFAULT_MAX_REACH, DEFAULT_REF_REACH, NEAR_CM, FAR_CM, REF_CM, DEFAULT_MARGIN, BRAKE_MAX, SPIN_MAX } from '../src/gestures.js';
 
 const W = 1280;
 const H = 720;
@@ -967,4 +967,202 @@ test('the mixer is symmetric about its centre line', () => {
 test('the records got the width the master section freed', () => {
   const l = layout(1280, 720);
   assert.ok(l.decks[0].platter.r >= 190, `${l.decks[0].platter.r}`);
+});
+
+// ---- EJECT and the modal track browser
+const BR = L.browser;
+const listX = (BR.list.x0 + BR.list.x1) / 2;
+const rowY = (i, scroll = 0) => BR.list.y0 + (i - scroll + 0.5) * BR.rowH;
+const browserMapper = (count = 30, scroll = 0) => {
+  const m = fresh();
+  m.browser = { count, scroll };
+  m.update([], 0, view); // lets the mapper notice the browser is open
+  return m;
+};
+const lift = (m, t) => m.update([gapHand(listX, 300, 0.9)], t, view); // fingers open: the pinch ends at once
+
+test('each deck has an EJECT key beside START/STOP, inside its section and clear of everything else', () => {
+  for (const [w, h] of [[1280, 720], [1024, 768], [640, 360]]) {
+    const l = layout(w, h);
+    l.decks.forEach((d) => {
+      assert.ok(d.eject.x0 >= d.play.x1, 'beside, not on top of, START/STOP');
+      assert.ok(d.eject.x1 <= d.section.x1 && d.eject.x0 >= d.section.x0, 'inside the deck section');
+      assert.ok(d.eject.y0 > d.platter.cy + d.platter.r * 1.05, 'below the record');
+      assert.ok(d.eject.x1 - d.eject.x0 > h * 0.08 && d.eject.y1 - d.eject.y0 > h * 0.06, 'big enough to hit');
+    });
+  }
+});
+
+test('pinching EJECT is a one-shot press for that deck', () => {
+  const m = fresh();
+  const p = mid(L.decks[1].eject);
+  assert.deepEqual(m.update([at(p)], 0, view).presses.eject, [false, true]);
+  assert.deepEqual(m.update([at(p)], 1 / 30, view).presses.eject, [false, false], 'not repeated while held');
+});
+
+test('with the browser closed the track list does not exist, and EJECT does nothing while it is open', () => {
+  const closed = fresh();
+  assert.deepEqual(closed.update([at({ x: listX, y: rowY(2) })], 0, view).ui.picks, []);
+  const open = browserMapper();
+  const press = open.update([at(mid(L.decks[0].eject))], 1, view).presses;
+  assert.deepEqual(press.eject, [false, false]);
+});
+
+test('while the browser is open only it reacts: knobs, faders and records are inert', () => {
+  const m = browserMapper();
+  const lo = knobAt(0, 'lo');
+  const s = m.update([hand(lo.cx, lo.cy)], 1, view);
+  assert.ok(!s.active.has('knob0lo'), 'the knob under the panel is not grabbed (the pinch lands on the track list instead)');
+  assert.deepEqual([...s.active], ['m:list']);
+  const platter = m.update([hand(L.decks[0].platter.cx, L.decks[0].platter.cy)], 2, view);
+  assert.deepEqual(platter.grabbed, [false, false]);
+  assert.deepEqual(platter.nudge, [0, 0]);
+});
+
+test('opening the browser lets go of whatever was held, and closing restores normal control', () => {
+  const m = fresh();
+  const lo = knobAt(0, 'lo');
+  m.update([hand(lo.cx, lo.cy)], 0, view);
+  assert.ok(m.update([hand(lo.cx, lo.cy)], 1 / 30, view).active.has('knob0lo'));
+  m.browser = { count: 5, scroll: 0 };
+  const during = m.update([hand(lo.cx, lo.cy)], 2 / 30, view);
+  assert.ok(!during.active.has('knob0lo'), 'the held knob was let go');
+  m.browser = null;
+  m.update([], 1, view);
+  m.update([], 1.5, view);
+  assert.ok(m.update([hand(lo.cx, lo.cy)], 2, view).active.has('knob0lo'));
+});
+
+test('tapping a track (pinch and let go without moving) picks that row', () => {
+  const m = browserMapper();
+  m.update([hand(listX, rowY(3))], 0.1, view);
+  m.update([hand(listX, rowY(3))], 0.13, view);
+  const s = lift(m, 0.2);
+  assert.deepEqual(s.ui.picks, [3]);
+});
+
+test('the row picked accounts for the current scroll', () => {
+  const m = browserMapper(40, 12.4);
+  m.update([hand(listX, rowY(15, 12.4))], 0.1, view);
+  assert.deepEqual(lift(m, 0.2).ui.picks, [15]);
+});
+
+test('tapping below the last track, or holding too long, picks nothing', () => {
+  const m = browserMapper(2);
+  m.update([hand(listX, rowY(5))], 0.1, view);
+  assert.deepEqual(lift(m, 0.2).ui.picks, [], 'no track there');
+  const slow = browserMapper();
+  slow.update([hand(listX, rowY(2))], 0.1, view);
+  for (let i = 1; i <= 30; i++) slow.update([hand(listX, rowY(2))], 0.1 + i / 30, view);
+  assert.deepEqual(lift(slow, 2).ui.picks, [], 'a long press is not a tap');
+});
+
+test('dragging the list scrolls it like a touch screen, and is not a tap', () => {
+  const m = browserMapper();
+  let total = 0;
+  m.update([hand(listX, rowY(5))], 0.1, view);
+  for (let i = 1; i <= 20; i++) total += m.update([hand(listX, rowY(5) - (BR.rowH * 3 * i) / 20)], 0.1 + i / 30, view).ui.scroll;
+  for (let i = 21; i <= 30; i++) total += m.update([hand(listX, rowY(5) - BR.rowH * 3)], 0.1 + i / 30, view).ui.scroll; // let the smoothing settle
+  assert.ok(Math.abs(total - 3) < 0.25, `scrolled ${total} rows for a 3-row drag up`);
+  assert.deepEqual(lift(m, 1.5).ui.picks, [], 'a drag does not pick a track');
+  // dragging down scrolls back
+  let back = 0;
+  m.update([], 2, view);
+  m.update([], 2.5, view);
+  m.update([hand(listX, rowY(2))], 3, view);
+  for (let i = 1; i <= 20; i++) back += m.update([hand(listX, rowY(2) + (BR.rowH * 2 * i) / 20)], 3 + i / 30, view).ui.scroll;
+  assert.ok(back < -1, `${back}`);
+});
+
+test('the page and close buttons are one-shot presses', () => {
+  const m = browserMapper();
+  const press = (name, t) => m.update([at(mid(BR.buttons[name]))], t, view).ui.presses;
+  assert.deepEqual(press('down', 1), ['down']);
+  assert.deepEqual(m.update([at(mid(BR.buttons.down))], 1.03, view).ui.presses, [], 'not repeated while held');
+  m.update([], 2, view);
+  m.update([], 2.5, view);
+  assert.deepEqual(press('up', 3), ['up']);
+  m.update([], 4, view);
+  m.update([], 4.5, view);
+  assert.deepEqual(press('close', 5), ['close']);
+});
+
+test('the track under a free hand is highlighted', () => {
+  const m = browserMapper(30, 2);
+  let s;
+  for (let i = 0; i < 6; i++) s = m.update([openHand(listX, rowY(6, 2))], 1 + i / FPS, view);
+  assert.equal(s.ui.hoverRow, 6);
+  assert.ok(s.hover.has('m:list'));
+  const none = m.update([], 5, view);
+  assert.equal(none.ui.hoverRow, null);
+});
+
+test('rowAt maps heights to rows and rejects outside the list', () => {
+  assert.equal(rowAt(BR.list.y0 - 1, BR, 0, 10), null);
+  assert.equal(rowAt(BR.list.y1, BR, 0, 10), null);
+  assert.equal(rowAt(BR.list.y0 + 1, BR, 0, 10), 0);
+  assert.equal(rowAt(BR.list.y0 + BR.rowH * 1.01, BR, 0, 10), 1);
+  assert.equal(rowAt(BR.list.y0 + BR.rowH * 1.01, BR, 3, 10), 4);
+  assert.equal(rowAt(BR.list.y0 + BR.rowH * 5.5, BR, 0, 3), null, 'past the last track');
+});
+
+// A pinch that is still held when the browser opens or closes must be released before it can grab again; otherwise
+// letting go of EJECT would "tap" whatever track is under the hand and load it by accident.
+test('a pinch held while the browser opens does not grab the list or tap a track when it is released', () => {
+  const m = fresh();
+  const eject = mid(L.decks[0].eject);
+  m.update([hand(eject.x, eject.y)], 0, view); // pinching EJECT
+  m.browser = { count: 30, scroll: 0 }; // the page opens the browser
+  for (let i = 1; i <= 8; i++) {
+    const s = m.update([hand(eject.x, eject.y)], i / FPS, view);
+    assert.equal(s.active.size, 0, 'the held pinch grabs nothing');
+    assert.deepEqual(s.ui.picks, []);
+  }
+  const released = m.update([gapHand(eject.x, eject.y, 0.9)], 0.4, view);
+  assert.deepEqual(released.ui.picks, [], 'letting go taps nothing');
+  // after letting go, a fresh pinch works normally
+  m.update([hand(listX, rowY(2))], 0.5, view);
+  assert.ok(m.update([hand(listX, rowY(2))], 0.53, view).active.has('m:list'));
+});
+
+test('a pinch held while the browser closes does not grab whatever is under it', () => {
+  const m = browserMapper();
+  const close = mid(BR.buttons.close);
+  assert.deepEqual(m.update([hand(close.x, close.y)], 1, view).ui.presses, ['close']);
+  m.browser = null; // the page closes it
+  for (let i = 1; i <= 6; i++) {
+    const s = m.update([hand(close.x, close.y)], 1 + i / FPS, view);
+    assert.equal(s.active.size, 0, 'nothing under the still-held pinch is grabbed');
+    assert.deepEqual(s.presses.eject, [false, false]);
+  }
+  m.update([gapHand(close.x, close.y, 0.9)], 2, view); // fingers open
+  const lo = knobAt(0, 'lo');
+  m.update([hand(lo.cx, lo.cy)], 2.5, view);
+  assert.ok(m.update([hand(lo.cx, lo.cy)], 2.53, view).active.has('knob0lo'), 'normal control is back after the release');
+});
+
+test('the lockout only affects the hand that was pinching: the other hand works at once', () => {
+  const m = fresh();
+  const eject = mid(L.decks[0].eject);
+  m.update([hand(eject.x, eject.y)], 0, view);
+  m.browser = { count: 30, scroll: 0 };
+  const other = { x: listX + 40, y: rowY(3) };
+  let s;
+  for (let i = 1; i <= 3; i++) s = m.update([hand(eject.x, eject.y), hand(other.x, other.y)], i / FPS, view);
+  assert.ok(s.active.has('m:list'), 'the second hand grabs the list');
+  assert.equal(s.active.size, 1);
+});
+
+test('each deck has a display strip along the bottom of its section, clear of START/STOP, EJECT and the edges', () => {
+  for (const [w, h] of [[1280, 720], [1024, 768], [640, 360], [1920, 1080]]) {
+    const l = layout(w, h);
+    l.decks.forEach((d) => {
+      const r = d.display;
+      assert.ok(r.x0 >= d.section.x0 && r.x1 <= d.section.x1, 'inside its section');
+      assert.ok(r.y1 <= l.chassis.y1 && r.y1 - r.y0 >= h * 0.025, 'inside the chassis and tall enough to read');
+      assert.ok(r.y0 >= d.play.y1 - h * 0.01, 'below the START/STOP button');
+      assert.ok(r.y0 >= d.eject.y1, 'below the EJECT key');
+      assert.ok(r.x1 - r.x0 > (d.section.x1 - d.section.x0) * 0.8, 'wide enough for a track name');
+    });
+  }
 });

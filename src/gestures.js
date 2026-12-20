@@ -62,9 +62,10 @@ export function controlName(id) {
   if ((m = /^knob(-?\d)(\w+)$/.exec(id))) return m[1] === '-1' ? m[2].toUpperCase() : `CH${+m[1] + 1} ${m[2].toUpperCase()}`;
   if ((m = /^jog(\d)$/.exec(id))) return `DECK ${'AB'[m[1]]}`;
   if ((m = /^play(\d)$/.exec(id))) return `DECK ${'AB'[m[1]]} START/STOP`;
+  if ((m = /^eject(\d)$/.exec(id))) return `DECK ${'AB'[m[1]]} EJECT`;
   if ((m = /^tempo(\d)$/.exec(id))) return `DECK ${'AB'[m[1]]} TEMPO`;
   if ((m = /^fader(\d)$/.exec(id))) return `CH${+m[1] + 1} FADER`;
-  return { xfader: 'CROSSFADER', curve: 'CURVE', reverse: 'REVERSE' }[id] ?? id;
+  return { xfader: 'CROSSFADER', curve: 'CURVE', reverse: 'REVERSE', 'm:list': 'TRACK LIST', 'm:up': 'PAGE UP', 'm:down': 'PAGE DOWN', 'm:close': 'CLOSE' }[id] ?? id;
 }
 
 // Everything is laid out as fractions of the (mirrored) camera view. The mixer mirrors a DJM-250MK2:
@@ -101,6 +102,10 @@ export function layout(w, h) {
       tempo: { x0: cx - r, x1: cx + r, y0: h * 0.045, y1: h * 0.105 },
       // round START/STOP button below the platter (no cue on a PLX-1000); the hit area is its bounding square
       play: { x0: cx - h * 0.06, x1: cx + h * 0.06, y0: h * 0.865 - h * 0.06, y1: h * 0.865 + h * 0.06 },
+      // EJECT opens the track browser for this deck; it sits beside START/STOP
+      // the display strip showing what is loaded in this deck, along the bottom of its section
+      display: { x0: section.x0 + (section.x1 - section.x0) * 0.07, x1: section.x1 - (section.x1 - section.x0) * 0.07, y0: h * 0.948, y1: h * 0.978 },
+      eject: { x0: cx + h * 0.1, x1: cx + h * 0.215, y0: h * 0.865 - h * 0.04, y1: h * 0.865 + h * 0.04 },
     };
   });
 
@@ -113,9 +118,28 @@ export function layout(w, h) {
     }
   });
 
+  // The virtual track browser: a panel over the middle of the device with a header, the list and a column of buttons.
+  const bp = { x0: w * 0.2, x1: w * 0.8, y0: h * 0.05, y1: h * 0.95 };
+  const bpad = h * 0.025;
+  const btn = h * 0.11;
+  const rowH = h * 0.08;
+  const list = { x0: bp.x0 + bpad, x1: bp.x1 - bpad * 2 - btn, y0: bp.y0 + h * 0.15, y1: bp.y1 - h * 0.06 };
+  const browser = {
+    panel: bp,
+    list,
+    rowH,
+    visible: Math.max(1, Math.floor((list.y1 - list.y0) / rowH)),
+    buttons: {
+      close: { x0: bp.x1 - bpad - h * 0.15, x1: bp.x1 - bpad, y0: bp.y0 + bpad * 0.7, y1: bp.y0 + bpad * 0.7 + h * 0.075 },
+      up: { x0: bp.x1 - bpad - btn, x1: bp.x1 - bpad, y0: list.y0, y1: list.y0 + btn * 1.15 },
+      down: { x0: bp.x1 - bpad - btn, x1: bp.x1 - bpad, y0: list.y1 - btn * 1.15, y1: list.y1 },
+    },
+  };
+
   const fw = Math.min(pw * 0.06, h * 0.028);
   return {
     chassis,
+    browser,
     decks,
     mixer: {
       panel: rect(0, 0, 1, 1),
@@ -130,13 +154,20 @@ export function layout(w, h) {
 }
 
 // Flat list of hit-testable controls. Order matters: specific controls first, platters last.
-export function buildControls(w, h) {
+export function buildControls(w, h, modal = false) {
   const L = layout(w, h);
   const c = [];
   const rectCtl = (id, kind, rect, extra) => c.push({ id, kind, rect, ...extra });
+  if (modal) {
+    // while the track browser is open only it reacts: its buttons first, then the list
+    for (const [key, rect] of Object.entries(L.browser.buttons)) rectCtl(`m:${key}`, 'mbutton', rect, { key });
+    rectCtl('m:list', 'list', L.browser.list, {});
+    return c;
+  }
   L.mixer.knobs.forEach((k) => c.push({ id: `knob${k.ch}${k.key}`, kind: 'knob', cx: k.cx, cy: k.cy, r: k.r * 2, ch: k.ch, key: k.key })); // generous: the nearest knob wins where areas overlap
   L.decks.forEach((d, i) => {
     rectCtl(`play${i}`, 'play', d.play, { deck: i });
+    rectCtl(`eject${i}`, 'eject', d.eject, { deck: i });
     rectCtl(`tempo${i}`, 'tempo', d.tempo, { deck: i });
   });
   rectCtl('curve', 'toggle', L.mixer.curve, { key: 'sharp' });
@@ -159,6 +190,16 @@ export function calibratePinch(closed, open) {
   if (o - c < 0.2) return null;
   return { on: clamp(c + 0.16 * (o - c), 0.1, 0.45), closed: c, open: o };
 }
+
+// Which track row is at height y in the browser list, given the scroll (in rows) and the number of tracks.
+export function rowAt(y, g, scroll, count) {
+  if (y < g.list.y0 || y >= g.list.y1) return null;
+  const row = Math.floor((y - g.list.y0) / g.rowH + scroll);
+  return row >= 0 && row < count ? row : null;
+}
+
+const TAP_MOVE = 0.02; // a pinch on the track list that moves less than this (fraction of min(w, h)) is a tap, not a drag
+const TAP_MS = 700;
 
 export class OneEuro {
   constructor(minCutoff = 2.0, beta = 0.02, dCutoff = 1.0) {
@@ -275,6 +316,10 @@ export class GestureMapper {
     this.mixer = defaultMixer();
     this.setReference(refReach);
     this.knobSweep = KNOB_SWEEP;
+    this.browser = null; // { count, scroll } while the track browser is open: then only it reacts to hands
+    this._modal = false;
+    this._lockout = new Set(); // hands whose pinch was already held when the browser opened or closed
+    this._ui = { scroll: 0, picks: [], presses: [], hoverRow: null };
     this._trackId = 0;
     this.tracks = []; // per-hand smoothed aim point + last open-hand aim
     this._size = '';
@@ -305,19 +350,35 @@ export class GestureMapper {
    * @param worlds optional MediaPipe world landmarks (metres), one array per hand, for exact pinch distance
    */
   update(hands, t, { w, h }, worlds = []) {
-    if (this._size !== `${w}x${h}`) {
+    const modal = !!this.browser;
+    const modeChanged = modal !== this._modal;
+    if (this._size !== `${w}x${h}` || modeChanged) {
       this._size = `${w}x${h}`;
-      this._controls = buildControls(w, h);
-      this._platters = layout(w, h).decks.map((d) => d.platter);
-      this.grabs = [];
+      this._modal = modal;
+      this._controls = buildControls(w, h, modal);
+      const L = layout(w, h);
+      this._platters = L.decks.map((d) => d.platter);
+      this._browserGeo = L.browser;
+      this.grabs = []; // opening or closing the browser lets go of everything held
     }
+    this._ui = { scroll: 0, picks: [], presses: [], hoverRow: null };
     const m = Math.min(w, h);
     const pad = m * 0.03;
     const infos = hands.map((lm, i) => analyzeHand(lm, w, h, this.margin, worlds[i]));
     this._track(infos, t, m);
     this._arm(infos, t, pad);
+
+    // Opening or closing the track browser must not turn a pinch that is still held into a grab or a tap on whatever
+    // is now under the hand (letting go of EJECT would "tap" a track; letting go of CLOSE would grab a control).
+    // Such a pinch is ignored until the fingers have opened.
+    if (modeChanged) for (const info of infos) if (info.track.wasPinching && info.pinchRatio < this.pinchOff) this._lockout.add(info.track.id);
+    const ids = new Set(infos.map((info) => info.track.id));
+    for (const id of [...this._lockout]) {
+      const info = infos.find((x) => x.track.id === id);
+      if (!info || info.pinchRatio >= this.pinchOn) this._lockout.delete(id);
+    }
     const used = new Set();
-    const presses = { play: [false, false] };
+    const presses = { play: [false, false], eject: [false, false] };
 
     // Existing grabs stick to the nearest hand. Knobs only care about the twist, not where the hand is, so they
     // follow any nearby hand; the others tolerate a generous drift. A grab ends when the fingers clearly open
@@ -326,7 +387,8 @@ export class GestureMapper {
     // swapped, whatever order the detector lists the hands in, and one hand dropping out can't make its grab steal
     // the other hand. A grab whose hand was lost for longer than the track memory re-binds to an unclaimed hand.
     const claimed = new Set(this.grabs.map((g) => g.track));
-    this.grabs = this.grabs.filter((g) => {
+    const heldBefore = this.grabs;
+    this.grabs = heldBefore.filter((g) => {
       const usable = (info, i) => !used.has(i) && (info.active || info.holdOk);
       let best = infos.findIndex((info, i) => info.track === g.track && usable(info, i));
       if (best < 0) {
@@ -372,11 +434,17 @@ export class GestureMapper {
       g.lostSince ??= t;
       return t - g.lostSince <= (g.ctl.kind === 'knob' ? KNOB_LOST_GRACE_S : LOST_GRACE_S);
     });
+    // a pinch on the track list that was let go without moving much is a tap on the track it started on
+    for (const g of heldBefore) {
+      if (this.grabs.includes(g) || !g.list) continue;
+      if (g.list.moved < m * TAP_MOVE && (t - g.list.t0) * 1000 < TAP_MS && g.list.startRow !== null) this._ui.picks.push(g.list.startRow);
+    }
 
     // fresh pinches grab whichever control they land on
     infos.forEach((info, i) => {
       if (used.has(i) || !info.active || info.pinchRatio >= this.pinchOn) return;
       const tr = info.track;
+      if (this._lockout.has(tr.id)) return; // still holding the pinch that was there when the browser opened or closed
       if (tr.pinchFrames < this.confirmFrames) return; // not held long enough yet
       const free = (c) => !this.grabs.some((g) => g.ctl.id === c.id);
       const remembered = t - tr.openT < AIM_MEMORY_S && tr.openArmed && free(tr.openArmed) ? tr.openArmed : null;
@@ -398,6 +466,13 @@ export class GestureMapper {
         this.mixer[ctl.key] = !this.mixer[ctl.key];
       } else if (ctl.kind === 'play') {
         presses.play[ctl.deck] = true;
+      } else if (ctl.kind === 'eject') {
+        presses.eject[ctl.deck] = true;
+      } else if (ctl.kind === 'mbutton') {
+        this._ui.presses.push(ctl.key);
+      } else if (ctl.kind === 'list') {
+        const { scroll, count } = this.browser;
+        g.list = { y: pt.y, moved: 0, t0: t, startRow: rowAt(pt.y, this._browserGeo, scroll, count) };
       } else {
         this._apply(g, info, t, true);
       }
@@ -409,7 +484,7 @@ export class GestureMapper {
       if (!on) this.jogRate[d] = 0;
     });
 
-    const touch = this._touch(infos, used, t);
+    const touch = this._modal ? [{ brake: 0, spin: 0 }, { brake: 0, spin: 0 }] : this._touch(infos, used, t);
 
     // controls under hands that are not holding anything yet (shown as a hover highlight)
     const hover = new Set();
@@ -418,12 +493,18 @@ export class GestureMapper {
       if (info.track.armed) hover.add(info.track.armed.id);
     });
     infos.forEach((info) => (info.status = this._status(info)));
+    if (this._modal) {
+      // the track row under a free hand's cursor, for the highlight
+      const free = infos.find((info, i) => !used.has(i) && info.active);
+      if (free) this._ui.hoverRow = rowAt(free.track.p.y, this._browserGeo, this.browser.scroll, this.browser.count);
+    }
 
     return {
       grabbed,
       jogRate: [...this.jogRate],
       pitch: [...this.pitch],
       presses,
+      ui: this._ui,
       touch,
       nudge: touch.map((x) => x.brake + x.spin),
       mixer: this.mixer,
@@ -480,6 +561,8 @@ export class GestureMapper {
       tr.raw = info.aim;
       tr.p = { x: tr.fx.filter(info.aim.x, t), y: tr.fy.filter(info.aim.y, t) };
       tr.tip = { x: tr.tx.filter(info.tip.x, t), y: tr.ty.filter(info.tip.y, t) };
+      tr.wasPinching = tr.isPinching ?? false; // as of the previous frame
+      tr.isPinching = info.pinchRatio < this.pinchOff;
       tr.pinchFrames = info.pinchRatio < this.pinchOn ? (tr.pinchFrames ?? 0) + 1 : 0;
       if (info.pinchRatio > OPEN_RATIO) {
         tr.openAim = tr.p;
@@ -621,6 +704,13 @@ export class GestureMapper {
         const palm = fresh ? g.palm0 : { x: g.pfx.filter(info.palm.x, t), y: g.pfy.filter(info.palm.y, t) };
         const p = g.pin0[sl.axis] + (palm[sl.axis] - g.palm0[sl.axis]);
         sl.set(clamp((p - g.offset - sl.a0) / len, 0, 1));
+        break;
+      }
+      case 'list': {
+        // dragging the list scrolls it like a touch screen: the content follows the finger
+        g.list.moved += Math.abs(pt.y - g.list.y);
+        this._ui.scroll -= (pt.y - g.list.y) / this._browserGeo.rowH;
+        g.list.y = pt.y;
         break;
       }
       case 'knob': {

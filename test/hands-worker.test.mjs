@@ -220,43 +220,35 @@ function stubs({ workerFails = false } = {}) {
   return { log, makeWorkerTracker, makeMainTracker, hasWorker: true, openCamera: async () => log.push('camera') };
 }
 
-test('createTracker: phones default to the background thread, desktop to the main thread', async () => {
-  const p = stubs();
-  assert.equal((await createTracker({}, { ...p, threading: 'auto', coarse: true })).kind, 'worker');
-  const d = stubs();
-  assert.equal((await createTracker({}, { ...d, threading: 'auto', coarse: false })).kind, 'main');
+test('createTracker: the background thread is always used when the browser has workers, on any device', async () => {
+  assert.equal((await createTracker({}, { ...stubs() })).kind, 'worker');
+  assert.equal((await createTracker({}, { ...stubs(), coarse: false })).kind, 'worker');
+  assert.equal((await createTracker({}, { ...stubs(), coarse: true })).kind, 'worker');
+  assert.equal((await createTracker({}, { ...stubs(), threading: 'main' })).kind, 'worker', 'there is no setting to turn it off');
 });
 
-test('createTracker: the setting overrides the default either way', async () => {
-  assert.equal((await createTracker({}, { ...stubs(), threading: 'worker', coarse: false })).kind, 'worker');
-  assert.equal((await createTracker({}, { ...stubs(), threading: 'main', coarse: true })).kind, 'main');
-});
-
-test('createTracker opens the camera once, before either tracker starts, and passes the detector choice on', async () => {
+test('createTracker opens the camera once, before the tracker starts, and passes the detector choice on', async () => {
   const s = stubs();
-  await createTracker({}, { ...s, threading: 'worker', pref: 'gpu' });
+  await createTracker({}, { ...s, pref: 'gpu' });
   assert.deepEqual(s.log, ['camera', 'worker.init gpu']);
   const already = stubs();
-  await createTracker({ srcObject: {} }, { ...already, threading: 'main' });
-  assert.deepEqual(already.log, ['main.init auto'], 'a camera that is already open is not opened again');
+  await createTracker({ srcObject: {} }, { ...already });
+  assert.deepEqual(already.log, ['worker.init auto'], 'a camera that is already open is not opened again');
 });
 
 test('createTracker: if the background thread cannot start, fall back to the main thread and say why', async () => {
   const s = stubs({ workerFails: true });
-  const t = await createTracker({}, { ...s, threading: 'auto', coarse: true, verdict: 'bad' });
+  const t = await createTracker({}, { ...s, verdict: 'bad' });
   assert.equal(t.kind, 'main');
   assert.deepEqual(s.log, ['camera', 'worker.init auto', 'worker.dispose', 'main.init auto']);
   assert.match(t.note, /background detector unavailable \(boom\), using the main thread/);
   assert.equal(t.verdict, 'bad', 'the remembered GPU verdict is handed to the main-thread tracker');
 });
 
-test('createTracker: no Worker support means the main thread, with a note only if background was asked for', async () => {
-  const forced = await createTracker({}, { ...stubs(), threading: 'worker', hasWorker: false });
-  assert.equal(forced.kind, 'main');
-  assert.match(forced.note, /no background threads/);
-  const auto = await createTracker({}, { ...stubs(), threading: 'auto', coarse: true, hasWorker: false });
-  assert.equal(auto.kind, 'main');
-  assert.equal(auto.note, undefined);
+test('createTracker: a browser without Worker support uses the main thread and says so', async () => {
+  const t = await createTracker({}, { ...stubs(), hasWorker: false });
+  assert.equal(t.kind, 'main');
+  assert.match(t.note, /no background threads/);
 });
 
 test('HandTracker.dispose frees the detector and ends the frame callbacks', () => {

@@ -16,6 +16,10 @@ export class Deck {
     this.pos = 0; // samples (last reported by worklet)
     this.rate = 0;
     this.playing = false;
+    this.title = ''; // what is loaded, shown on the deck
+    this.loadedAt = -Infinity; // when the last track was loaded from the library
+    this.loading = null; // title of the track being decoded, while that is happening
+    this.error = null; // why the last load failed, if it did
     this._last = { grabbed: false, jogRate: 0, pitch: 0, nudge: 0 };
   }
 
@@ -34,6 +38,26 @@ export class Deck {
 
   async loadFile(file) {
     this.load(await this.ctx.decodeAudioData(await file.arrayBuffer()));
+  }
+
+  // Load a track chosen from the library: the deck stops, the old track is replaced and the position goes back to the
+  // start. If the file can't be decoded the old track stays and `error` says so. Returns true on success.
+  async loadTrack(file, title) {
+    this.loading = title;
+    this.error = null;
+    try {
+      const buffer = await this.ctx.decodeAudioData(await file.arrayBuffer());
+      this.setPlaying(false);
+      this.load(buffer);
+      this.title = title;
+      this.loadedAt = performance.now();
+      return true;
+    } catch (err) {
+      this.error = `can't load "${title}": ${err?.message || 'unsupported audio'}`;
+      return false;
+    } finally {
+      this.loading = null;
+    }
   }
 
   control(c) {
@@ -135,6 +159,8 @@ export async function createAudio() {
   ]);
   decks[0].load(a);
   decks[1].load(b);
+  decks[0].title = 'Demo loop · 120 BPM';
+  decks[1].title = 'Demo loop · 126 BPM';
   return { ctx, mixer, decks };
 }
 

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { layout } from './gestures.js';
 import { HAND_CONNECTIONS } from './hands.js';
 import { meterSegments } from './mixer.js';
-import { drawBackground, drawKnob, drawCap, drawStartStop, drawKey, drawMeter, setLite, isLite } from './skin.js';
+import { drawBackground, drawKnob, drawCap, drawStartStop, drawKey, drawMeter, drawEject, drawDeckDisplay, drawBrowser, setLite, isLite } from './skin.js';
 
 function makePlatterTexture() {
   const size = 1024;
@@ -136,17 +136,18 @@ export class Stage {
     drawBackground(this.bgCtx, w, h, L);
   }
 
-  render({ angles, state, playing, levels }) {
+  // decks: [{ title, loading, error }] for the labels; browser: the track browser's state, or null when closed
+  render({ angles, state, playing, levels, decks = [], browser = null }) {
     this.platters.forEach((p, i) => (p.rotation.z = -angles[i])); // clockwise on screen
     this.renderer.render(this.scene, this.camera);
     const now = performance.now();
     if (now - this._lastOverlay >= this.overlayEvery) {
       this._lastOverlay = now;
-      this._drawOverlay(state, playing, levels);
+      this._drawOverlay(state, playing, levels, decks, browser);
     }
   }
 
-  _drawOverlay(state, playing, levels) {
+  _drawOverlay(state, playing, levels, decks, browser) {
     const { g, w, h } = this;
     const u = h / 720;
     const L = layout(w, h);
@@ -225,7 +226,29 @@ export class Stage {
       g.fillText(`${pitch >= 0 ? '+' : ''}${(pitch * 100).toFixed(1)}%`, mx, t.y1 + 27 * u);
 
       drawStartStop(g, d.play, { on: playing?.[i], pressed: state?.active.has(`play${i}`), highlight: mark(`play${i}`) });
+      drawEject(g, d.eject, { pressed: state?.active.has(`eject${i}`), highlight: mark(`eject${i}`) });
+
+      // what is loaded in this deck
+      const info = decks[i];
+      if (info) {
+        const kind = info.loading ? 'loading' : info.error ? 'error' : info.justLoaded ? 'loaded' : 'idle';
+        const label = info.loading ? `loading ${info.loading}…` : info.error ?? info.title;
+        drawDeckDisplay(g, d.display, { deck: 'AB'[i], text: label, kind });
+      }
     });
+
+    if (browser) {
+      const mark2 = (id) => (state?.active.has(id) ? 'active' : state?.hover.has(id) ? 'hover' : null);
+      drawBrowser(g, w, h, L.browser, {
+        deckName: 'AB'[browser.deck],
+        tracks: browser.tracks,
+        scroll: browser.scroll,
+        hoverRow: browser.hoverRow ?? state?.ui?.hoverRow ?? null,
+        loadedTitle: browser.loadedTitle,
+        loading: browser.loading,
+        mark: mark2,
+      });
+    }
 
     if (!state) return;
     g.font = `600 ${12 * u}px ${FONT}`;

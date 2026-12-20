@@ -4,7 +4,7 @@
 // The page never waits for the model: detect() starts a new detection when the camera has a fresh frame and the
 // worker is free (one frame in flight at a time; frames arriving meanwhile are skipped, so latency stays low), and
 // hands over a finished result once. The screen and audio keep running at full speed in between.
-import { HandTracker, startCamera, isCoarse } from './hands.js';
+import { HandTracker, startCamera } from './hands.js';
 
 const NO_FRAME_SIGNAL_MS = 33;
 const INIT_TIMEOUT_MS = 60000; // downloading the model and wasm on a slow connection takes a while
@@ -146,13 +146,12 @@ export class WorkerTracker {
   }
 }
 
-// Pick and start a tracker. The background-thread one is the default on phones (and when asked for); if it can't
-// start, fall back to the main-thread one so the app still works.
+// Start the tracker. The detector always runs on a background thread (WorkerTracker), so the screen keeps drawing while
+// the model works. The main-thread tracker is only a safety net for the case where the worker cannot start (no Worker
+// support, the script or model failed to load): the app then still works, and says why in the HUD.
 export async function createTracker(video, opts = {}) {
   const {
-    threading = 'auto',
     pref = 'auto',
-    coarse = isCoarse(),
     hasWorker = typeof Worker !== 'undefined',
     verdict = null,
     onVerdict = null,
@@ -162,24 +161,22 @@ export async function createTracker(video, opts = {}) {
   } = opts;
   if (!video.srcObject) await openCamera(video);
   let note = null;
-  if (threading === 'worker' || (threading === 'auto' && coarse)) {
-    if (hasWorker) {
-      const w = makeWorkerTracker(video);
-      try {
-        await w.init(pref);
-        return w;
-      } catch (err) {
-        w.dispose?.();
-        note = `background detector unavailable (${err?.message ?? err}), using the main thread`;
-      }
-    } else if (threading === 'worker') {
-      note = 'this browser has no background threads, using the main thread';
+  if (hasWorker) {
+    const w = makeWorkerTracker(video);
+    try {
+      await w.init(pref);
+      return w;
+    } catch (err) {
+      w.dispose?.();
+      note = `background detector unavailable (${err?.message ?? err}), using the main thread`;
     }
+  } else {
+    note = 'this browser has no background threads, using the main thread';
   }
   const m = makeMainTracker(video);
   m.verdict = verdict;
   m.onVerdict = onVerdict;
   await m.init(pref);
-  if (note) m.note = note;
+  m.note = note;
   return m;
 }
