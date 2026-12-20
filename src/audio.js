@@ -19,6 +19,7 @@ export class Deck {
     this.sampleRate = ctx.sampleRate;
     this.pos = 0; // samples (last reported by worklet)
     this.posAt = 0; // when it was reported
+    this.cuePoint = 0; // seconds: where CUE returns to
     this.wave = null; // the loaded track's waveform overview (see waveform.js), for the centre display
     this.rate = 0;
     this.playing = false;
@@ -92,6 +93,14 @@ export class Deck {
   setPlaying(v) {
     this.playing = v;
     this.control(this._last);
+  }
+
+  // CUE: stop and go back to the cue point (the start of the track).
+  cue() {
+    this.setPlaying(false);
+    this.pos = this.cuePoint * this.sampleRate;
+    this.posAt = performance.now();
+    this.node.port.postMessage({ type: 'seek', pos: this.pos });
   }
 
   togglePlay() {

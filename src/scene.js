@@ -306,6 +306,7 @@ export class Stage {
 
       draw(`play${i}`, () => drawStartStop(g, d.play, { on: playing?.[i], pressed: state?.active.has(`play${i}`), highlight: mark(`play${i}`) }));
       draw(`eject${i}`, () => drawEject(g, d.eject, { pressed: state?.active.has(`eject${i}`), highlight: mark(`eject${i}`) }));
+      draw(`cue${i}`, () => drawKey(g, d.cue, 'CUE', { on: false, highlight: mark(`cue${i}`) }));
       draw(`mode${i}`, () => drawKey(g, d.mode, vinyl ? 'VINYL' : 'BEND', { on: vinyl, highlight: mark(`mode${i}`) }));
 
       // what is loaded in this deck

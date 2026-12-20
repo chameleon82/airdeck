@@ -76,3 +76,18 @@ test('controls from before the drag existed (no drag field) still work', () => {
   d.port.onmessage({ data: { type: 'ctrl', grabbed: false, jogRate: 0, pitch: 0, nudge: 0, playing: true } });
   assert.ok(Math.abs(run(d) - 1) < 0.01);
 });
+
+test('a seek puts the read head at the position and stops any speed carried over (CUE)', () => {
+  const d = deck();
+  ctrl(d, {});
+  run(d, 300);
+  assert.ok(d.pos > 1000 && d.rate > 0.9, `${d.pos} ${d.rate}`);
+  d.port.onmessage({ data: { type: 'seek', pos: 0 } });
+  assert.equal(d.pos, 0);
+  assert.equal(d.rate, 0);
+  ctrl(d, { playing: false });
+  run(d, 50);
+  assert.equal(d.pos, 0, 'it stays at the start when stopped');
+  d.port.onmessage({ data: { type: 'seek', pos: 1e12 } });
+  assert.ok(d.pos <= 480000 - 1, 'a seek past the end is held inside the track');
+});

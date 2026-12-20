@@ -18,6 +18,9 @@ class DeckProcessor extends AudioWorkletProcessor {
         this.ch = data.channels;
         this.len = this.ch[0].length;
         this.pos = 0;
+      } else if (data.type === 'seek') {
+        this.pos = Math.min(Math.max(0, data.pos), Math.max(0, this.len - 1));
+        this.rate = 0; // from a standstill: nothing carries on from the old position
       } else if (data.type === 'ctrl') {
         this.grabbed = data.grabbed;
         this.jogRate = data.jogRate;

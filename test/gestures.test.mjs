@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { GestureMapper, analyzeHand, buildControls, rowAt, controlName, layout, NOMINAL_OMEGA, PITCH_RANGE, calibratePinch, DEFAULT_MIN_REACH, DEFAULT_MAX_REACH, DEFAULT_REF_REACH, NEAR_CM, FAR_CM, REF_CM, DEFAULT_MARGIN, DEFAULT_FLAT_ON, APPROACH_CM, NUDGE_MAX, LOCK_ON, TOUCH_DEPTH_CM, TEMPO_FAR_GAIN, tempoGain, fingerShape } from '../src/gestures.js';
+import { GestureMapper, analyzeHand, buildControls, rowAt, controlName, layout, NOMINAL_OMEGA, PITCH_RANGE, calibratePinch, DEFAULT_MIN_REACH, DEFAULT_MAX_REACH, DEFAULT_REF_REACH, NEAR_CM, FAR_CM, REF_CM, DEFAULT_MARGIN, DEFAULT_FLAT_ON, APPROACH_CM, NUDGE_MAX, LOCK_ON, TOUCH_DEPTH_CM, SLIDER_FAR_GAIN, sliderGain, fingerShape } from '../src/gestures.js';
 
 const W = 1280;
 const H = 720;
@@ -142,9 +142,29 @@ test('tempo slider is horizontal and relative: right fast, left slow, grabbing t
   assert.equal(dragFrom(fresh(), c, { x: c.x + len * 0.25, y: c.y }).pitch[1], 0); // other deck untouched
 });
 
-test('a pinch far from the tempo cap moves it only part of the way (no big jump)', () => {
-  const s = fresh().update([hand(A.tempo.x1, mid(A.tempo).y)], 0, view);
-  assert.ok(s.pitch[0] > 0 && s.pitch[0] < PITCH_RANGE * 0.9, `${s.pitch[0]}`);
+test('grabbing a slider never moves it, wherever the pinch lands: tempo, volume faders and crossfader', () => {
+  const tempo = mid(A.tempo);
+  assert.equal(fresh().update([hand(A.tempo.x1, tempo.y)], 0, view).pitch[0], 0, 'a pinch at the far end of the tempo slider');
+  assert.equal(fresh().update([hand(A.tempo.x0, tempo.y)], 0, view).pitch[0], 0);
+  const f = L.mixer.faders[0];
+  const top = fresh().update([hand((f.x0 + f.x1) / 2, f.y0 + 4)], 0, view);
+  assert.equal(top.mixer.ch[0].fader, 0.8, 'a pinch at the top of a volume fader leaves it where it was');
+  const bottom = fresh().update([hand((f.x0 + f.x1) / 2, f.y1 - 4)], 0, view);
+  assert.equal(bottom.mixer.ch[0].fader, 0.8);
+  const x = L.mixer.xfader;
+  assert.equal(fresh().update([hand(x.x0 + 3, mid(x).y)], 0, view).mixer.xfader, 0.5, 'a pinch at the end of the crossfader');
+  assert.equal(fresh().update([hand(x.x1 - 3, mid(x).y)], 0, view).mixer.xfader, 0.5);
+});
+
+test('after such a grab the slider follows the hand\'s movement from where it was', () => {
+  const x = L.mixer.xfader;
+  const len = x.x1 - x.x0;
+  const m = fresh();
+  m.update([hand(x.x0 + 5, mid(x).y)], 0, view); // grabbed at the far end of the travel while the cap is in the middle
+  let s;
+  for (let i = 1; i <= 12; i++) s = m.update([hand(x.x0 + 5 + (0.2 * len * i) / 12, mid(x).y)], i / FPS, view);
+  for (let i = 13; i <= 20; i++) s = m.update([hand(x.x0 + 5 + 0.2 * len, mid(x).y)], i / FPS, view);
+  assert.ok(Math.abs(s.mixer.xfader - 0.7) < 0.03, `${s.mixer.xfader}`);
 });
 
 test('tempo follows the hand one-to-one at the surface and closer', () => {
@@ -176,10 +196,10 @@ test('the farther the hand is from the camera the finer the tempo (the same move
   const [near, mid1, far] = [drag(30), drag(34), drag(38)];
   assert.ok(near > mid1 * 1.5 && mid1 > far * 1.5, `${near} > ${mid1} > ${far}`);
   assert.ok(far > 0 && far < near * 0.2, `far hand counts ~10%: ${far} vs ${near}`);
-  assert.equal(tempoGain(30, 30), 1);
-  assert.equal(tempoGain(25, 30), 1, 'closer than the surface is not coarser still');
-  assert.ok(Math.abs(tempoGain(38, 30) - TEMPO_FAR_GAIN) < 1e-9);
-  assert.ok(tempoGain(34, 30) < 1 && tempoGain(34, 30) > TEMPO_FAR_GAIN);
+  assert.equal(sliderGain(30, 30), 1);
+  assert.equal(sliderGain(25, 30), 1, 'closer than the surface is not coarser still');
+  assert.ok(Math.abs(sliderGain(38, 30) - SLIDER_FAR_GAIN) < 1e-9);
+  assert.ok(sliderGain(34, 30) < 1 && sliderGain(34, 30) > SLIDER_FAR_GAIN);
 });
 
 test('tempo sliders sit above their platters and stay on the right side of the screen', () => {
@@ -193,13 +213,11 @@ test('tempo sliders sit above their platters and stay on the right side of the s
   }
 });
 
-test('START/STOP is a one-shot press (a poke), not retriggered, and there is no cue', () => {
+test('START/STOP is a one-shot press (a poke), not retriggered', () => {
   const p = mid(B.play);
   const presses = jab(fresh(), p.x, p.y).flatMap((s) => s.presses.play);
   assert.equal(presses.filter(Boolean).length, 1);
   assert.deepEqual(presses.find(Boolean) && jab(fresh(), p.x, p.y).find((s) => s.presses.play.some(Boolean)).presses.play, [false, true]);
-  assert.equal(A.cue, undefined);
-  assert.equal('cue' in fresh().update([], 3, view).presses, false);
 });
 test('crossfader and channel faders follow the hand relative to the grab', () => {
   const x = L.mixer.xfader;
@@ -883,7 +901,7 @@ test('each deck has an EJECT key beside START/STOP, inside its section and clear
       assert.ok(d.eject.x0 >= d.play.x1, 'beside, not on top of, START/STOP');
       assert.ok(d.eject.x1 <= d.section.x1 && d.eject.x0 >= d.section.x0, 'inside the deck section');
       assert.ok(d.eject.y0 > d.platter.cy + d.platter.r * 1.05, 'below the record');
-      assert.ok(d.eject.x1 - d.eject.x0 > h * 0.08 && d.eject.y1 - d.eject.y0 > h * 0.06, 'big enough to hit');
+      assert.ok(d.eject.x1 - d.eject.x0 > Math.min(h * 0.08, (d.section.x1 - d.section.x0) * 0.13) && d.eject.y1 - d.eject.y0 > h * 0.06, 'big enough to hit (the keys shrink a little in a squarer window)');
     });
   }
 });
@@ -1321,8 +1339,10 @@ test('the mode key sits left of START/STOP, inside the deck section and clear of
       assert.ok(d.mode.x1 <= d.play.x0, 'left of START/STOP');
       assert.ok(d.mode.x0 >= d.section.x0, 'inside the section');
       assert.ok(d.eject.x0 >= d.play.x1, 'EJECT is on the other side');
+      assert.ok(d.cue.x1 <= d.play.x0 && d.cue.x0 >= d.mode.x1, 'CUE sits between the mode key and START/STOP');
+      assert.ok(d.eject.x1 <= d.section.x1, 'EJECT inside the section');
       assert.ok(d.mode.y0 > d.platter.cy + d.platter.r * 1.05, 'below the record');
-      assert.ok(d.mode.x1 - d.mode.x0 > h * 0.08, 'big enough to hit');
+      assert.ok(d.mode.x1 - d.mode.x0 > Math.min(h * 0.08, (d.section.x1 - d.section.x0) * 0.13), 'big enough to hit');
     }
   }
 });
@@ -2141,4 +2161,40 @@ test('a loose pinch (straight fingers) is held with headroom of its own: ordinar
   m.update([gapHand(p.x, p.y, 0.23)], 0, view);
   for (let i = 1; i <= 4; i++) m.update([gapHand(p.x, p.y, 0.23)], i / FPS, view);
   assert.equal(m.update([gapHand(p.x, p.y, 0.9)], 5 / FPS, view).active.has('xfader'), false);
+});
+
+test('each deck has a CUE key between the mode key and START/STOP; a poke presses it once, and a pinch does nothing', () => {
+  for (const d of [A, B]) {
+    assert.ok(d.cue.x1 <= d.play.x0 && d.cue.x0 >= d.mode.x1, 'between MODE and START/STOP');
+    assert.ok(d.cue.x0 >= d.section.x0 && d.cue.y0 > d.platter.cy + d.platter.r * 1.05);
+  }
+  const p = mid(B.cue);
+  const presses = jab(fresh(), p.x, p.y).flatMap((s) => s.presses.cue);
+  assert.equal(presses.filter(Boolean).length, 1);
+  assert.deepEqual(jab(fresh(), p.x, p.y).find((s) => s.presses.cue.some(Boolean)).presses.cue, [false, true]);
+  assert.equal(controlName('cue0'), 'DECK A CUE');
+  assert.equal(fresh().update([hand(mid(A.cue).x, mid(A.cue).y)], 0, view).active.size, 0, 'a pinch does not press it');
+  assert.deepEqual(fresh().update([], 1, view).presses.cue, [false, false]);
+});
+
+test('the crossfader and the channel faders get finer with distance, like the tempo', () => {
+  const x = L.mixer.xfader;
+  const xc = mid(x);
+  const f = L.mixer.faders[0];
+  const fc = { x: (f.x0 + f.x1) / 2, y: f.y0 + 0.5 * (f.y1 - f.y0) };
+  const move = (c, dx, dy, cm) => {
+    const m = fresh();
+    m.update([sizedHand(c.x, c.y, reachAt(cm))], 0, view);
+    let s;
+    for (let i = 1; i <= 12; i++) s = m.update([sizedHand(c.x + (dx * i) / 12, c.y + (dy * i) / 12, reachAt(cm))], i / FPS, view);
+    for (let i = 13; i <= 18; i++) s = m.update([sizedHand(c.x + dx, c.y + dy, reachAt(cm))], i / FPS, view);
+    return s.mixer;
+  };
+  const xNear = Math.abs(move(xc, 60, 0, 30).xfader - 0.5);
+  const xFar = Math.abs(move(xc, 60, 0, 38).xfader - 0.5);
+  assert.ok(xNear > 0.05 && xFar > 0 && xFar < xNear * 0.2, `crossfader: ${xNear} near, ${xFar} far`);
+  const fNear = Math.abs(move(fc, 0, -40, 30).ch[0].fader - 0.8);
+  const fFar = Math.abs(move(fc, 0, -40, 38).ch[0].fader - 0.8);
+  assert.ok(fNear > 0.05 && fFar < fNear * 0.2, `fader: ${fNear} near, ${fFar} far`);
+  assert.ok(Math.abs(move(xc, 60, 0, 27).xfader - move(xc, 60, 0, 30).xfader) < 0.01, 'closer than the surface is not coarser');
 });

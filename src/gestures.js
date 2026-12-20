@@ -9,15 +9,14 @@ export const PITCH_RANGE = 0.08;
 export const DEFAULT_PINCH_ON = 0.27; // a pinch starts below this...
 const PINCH_HYSTERESIS = 1.45; // ...and ends (after a few frames) above this multiple of it
 const DEFAULT_CONFIRM_FRAMES = 2; // frames the pinch must hold before it grabs (filters one-frame glitches)
-// The tempo slider's accuracy follows the hand's distance: at the virtual surface or
+// The sliders' accuracy (tempo, channel faders, crossfader) follows the hand's distance: at the virtual surface or
 // closer the slider follows the hand one-to-one (coarse, quick), and the farther in front of the surface the hand is,
-// the less of its movement counts, down to TEMPO_FAR_GAIN at the far edge of the band (fine, calm).
-export const TEMPO_FAR_GAIN = 0.1;
-export function tempoGain(cm, surfaceCm) {
+// the less of its movement counts, down to SLIDER_FAR_GAIN at the far edge of the band (fine, calm).
+export const SLIDER_FAR_GAIN = 0.1;
+export function sliderGain(cm, surfaceCm) {
   const far = Math.min(1, Math.max(0, (cm - surfaceCm) / FAR_OFFSET_CM));
-  return TEMPO_FAR_GAIN ** far;
+  return SLIDER_FAR_GAIN ** far;
 }
-const SLIDER_MAX_OFFSET = 0.08; // a slider cap follows the hand with the grab offset, up to this fraction of travel
 const LOST_GRACE_S = 0.15;
 // A grab is sticky: once you hold a control it keeps following your hand through wobble in the tracking.
 const KNOB_LOST_GRACE_S = 0.6; // knobs survive a longer tracking dropout (twisting the wrist hides fingers)
@@ -129,6 +128,7 @@ export function controlName(id) {
   if ((m = /^mode(\d)$/.exec(id))) return `DECK ${'AB'[m[1]]} VINYL/BEND`;
   if ((m = /^play(\d)$/.exec(id))) return `DECK ${'AB'[m[1]]} START/STOP`;
   if ((m = /^eject(\d)$/.exec(id))) return `DECK ${'AB'[m[1]]} EJECT`;
+  if ((m = /^cue(\d)$/.exec(id))) return `DECK ${'AB'[m[1]]} CUE`;
   if ((m = /^tempo(\d)$/.exec(id))) return `DECK ${'AB'[m[1]]} TEMPO`;
   if ((m = /^fader(\d)$/.exec(id))) return `CH${+m[1] + 1} FADER`;
   return { xfader: 'CROSSFADER', curve: 'CURVE', 'm:list': 'TRACK LIST', 'm:up': 'PAGE UP', 'm:down': 'PAGE DOWN', 'm:close': 'CLOSE' }[id] ?? id;
@@ -161,6 +161,11 @@ export function layout(w, h) {
   const decks = [0, 1].map((i) => {
     const section = i === 0 ? { x0: chassis.x0, x1: px0 } : { x0: px0 + pw, x1: chassis.x1 };
     const cx = (section.x0 + section.x1) / 2;
+    // the keys beside START/STOP: CUE and the mode key on one side, EJECT on the other, all the same size
+    const gap = h * 0.012;
+    const keyW = Math.min(h * 0.115, ((cx - section.x0) - (section.x1 - section.x0) * 0.04 - h * 0.06 - 2 * gap) / 2);
+    const keyY = { y0: h * 0.865 - h * 0.04, y1: h * 0.865 + h * 0.04 };
+    const cueX1 = cx - h * 0.06 - gap;
     return {
       section,
       platter: { cx, cy: h * 0.47, r },
@@ -176,8 +181,10 @@ export function layout(w, h) {
       // between scratching and clicking. Fingers already low enough (below `limit`) point at what is under them.
       pointer: { shift: h * 0.865 - h * 0.47, limit: h * 0.865 - h * 0.06 - h * 0.05, maxY: h * 0.865 + h * 0.04 },
       // VINYL / BEND mode key, on the other side of START/STOP from EJECT
-      mode: { x0: cx - h * 0.215, x1: cx - h * 0.1, y0: h * 0.865 - h * 0.04, y1: h * 0.865 + h * 0.04 },
-      eject: { x0: cx + h * 0.1, x1: cx + h * 0.215, y0: h * 0.865 - h * 0.04, y1: h * 0.865 + h * 0.04 },
+      mode: { x0: cueX1 - 2 * keyW - gap, x1: cueX1 - keyW - gap, ...keyY },
+      // CUE: stops the deck and returns the track to its cue point (the start), just left of START/STOP
+      cue: { x0: cueX1 - keyW, x1: cueX1, ...keyY },
+      eject: { x0: cx + h * 0.06 + gap, x1: cx + h * 0.06 + gap + keyW, ...keyY },
     };
   });
 
@@ -230,7 +237,7 @@ export function buildControls(w, h, modal = false) {
   const c = [];
   // `by` says which gestures can use a control: the pinch drives the continuous controls (tempo, knobs, faders), the
   // pointer (a finger poke) drives the buttons; the track browser and the mixer's two keys take either.
-  const BY = { knob: ['pinch'], tempo: ['pinch'], fader: ['pinch'], xfader: ['pinch'], play: ['pointer'], eject: ['pointer'], mode: ['pointer'], toggle: ['pinch', 'pointer'], mbutton: ['pinch', 'pointer'], list: ['pinch', 'pointer'] };
+  const BY = { knob: ['pinch'], tempo: ['pinch'], fader: ['pinch'], xfader: ['pinch'], play: ['pointer'], eject: ['pointer'], cue: ['pointer'], mode: ['pointer'], toggle: ['pinch', 'pointer'], mbutton: ['pinch', 'pointer'], list: ['pinch', 'pointer'] };
   const rectCtl = (id, kind, rect, extra) => c.push({ id, kind, rect, by: BY[kind], ...extra });
   if (modal) {
     // while the track browser is open only it reacts: its buttons first, then the list
@@ -242,6 +249,7 @@ export function buildControls(w, h, modal = false) {
   L.decks.forEach((d, i) => {
     rectCtl(`play${i}`, 'play', d.play, { deck: i });
     rectCtl(`eject${i}`, 'eject', d.eject, { deck: i });
+    rectCtl(`cue${i}`, 'cue', d.cue, { deck: i });
     rectCtl(`mode${i}`, 'mode', d.mode, { deck: i });
     rectCtl(`tempo${i}`, 'tempo', d.tempo, { deck: i });
   });
@@ -534,7 +542,7 @@ export class GestureMapper {
       if (!info || info.pinchRatio >= this.pinchOn) this._lockout.delete(id);
     }
     const used = new Set();
-    const presses = { play: [false, false], eject: [false, false], mode: [false, false] };
+    const presses = { play: [false, false], eject: [false, false], cue: [false, false], mode: [false, false] };
 
     // pokes (the pointer-finger "click"): fire whatever is under the fingertip from before it jabbed forward
     const pokes = this._detectPokes(infos, t, m);
@@ -649,6 +657,8 @@ export class GestureMapper {
         presses.play[ctl.deck] = true;
       } else if (ctl.kind === 'eject') {
         presses.eject[ctl.deck] = true;
+      } else if (ctl.kind === 'cue') {
+        presses.cue[ctl.deck] = true;
       } else if (ctl.kind === 'mbutton') {
         this._ui.presses.push(ctl.key);
       } else if (ctl.kind === 'list') {
@@ -793,6 +803,9 @@ export class GestureMapper {
         break;
       case 'eject':
         presses.eject[ctl.deck] = true;
+        break;
+      case 'cue':
+        presses.cue[ctl.deck] = true;
         break;
       case 'mode':
         this.toggleMode(ctl.deck);
@@ -1107,8 +1120,8 @@ export class GestureMapper {
       case 'tempo':
       case 'fader':
       case 'xfader': {
-        // Sliders follow the hand relative to where the cap was grabbed, so a stray or slightly-off grab
-        // doesn't make the value jump (a grab far from the cap still moves it by the excess).
+        // Sliders follow the hand relative to where it grabbed them: the grab itself never moves the value, wherever the
+        // pinch lands (a volume must not jump the moment you pinch it), only the hand's movement afterwards does.
         // They follow the PALM's movement, not the pinch point: opening the fingers to let go moves the pinch
         // point (the thumb swings away) but not the palm, so releasing doesn't drag the slider.
         const sl = this._slider(c);
@@ -1117,23 +1130,19 @@ export class GestureMapper {
           g.pfx = new OneEuro();
           g.pfy = new OneEuro();
           g.palm0 = { x: g.pfx.filter(info.palm.x, t), y: g.pfy.filter(info.palm.y, t) };
-          g.pin0 = pt;
-          g.offset = clamp(pt[sl.axis] - (sl.a0 + sl.n * len), -SLIDER_MAX_OFFSET * len, SLIDER_MAX_OFFSET * len);
+          g.n0 = sl.n; // where the slider is when it is grabbed
         }
         const palm = fresh ? g.palm0 : { x: g.pfx.filter(info.palm.x, t), y: g.pfy.filter(info.palm.y, t) };
-        // the tempo counts the hand's movement in proportion to its distance (finer when farther); the others one-to-one
-        let move = palm[sl.axis] - g.palm0[sl.axis];
-        if (c.kind === 'tempo') {
-          if (fresh) {
-            g.accum = 0;
-            g.prevP = palm[sl.axis];
-          } else {
-            g.accum += (palm[sl.axis] - g.prevP) * tempoGain(info.cm, this.surfaceCm);
-            g.prevP = palm[sl.axis];
-          }
-          move = g.accum;
+        // every slider (tempo, channel faders, crossfader) counts the hand's movement in proportion to its distance: finer the
+        // farther from the camera, one-to-one at the surface or closer
+        if (fresh) {
+          g.accum = 0;
+          g.prevP = palm[sl.axis];
+        } else {
+          g.accum += (palm[sl.axis] - g.prevP) * sliderGain(info.cm, this.surfaceCm);
+          g.prevP = palm[sl.axis];
         }
-        sl.set(clamp((g.pin0[sl.axis] + move - g.offset - sl.a0) / len, 0, 1));
+        sl.set(clamp(g.n0 + g.accum / len, 0, 1));
         break;
       }
       case 'list': {

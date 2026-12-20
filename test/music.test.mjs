@@ -209,3 +209,10 @@ test('a click or tap on the VINYL/BEND key is reported for the page to act on', 
   assert.deepEqual(c.tapDevice(...mid(d[1].mode)), { kind: 'mode', deck: 1 });
   assert.equal(c.open, false);
 });
+
+test('tapping CUE on the device is reported for the caller, and does not open the browser', () => {
+  const { c } = controller();
+  const d = layout(W, H).decks;
+  assert.deepEqual(c.tapDevice(...mid(d[1].cue)), { kind: 'cue', deck: 1 });
+  assert.equal(c.open, false);
+});

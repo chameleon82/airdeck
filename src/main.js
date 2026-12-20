@@ -51,6 +51,11 @@ function fit() {
   inset.height = Math.round((inset.width * vh) / vw); // keep the inset in the camera's aspect ratio
 }
 
+// CUE: stop and return to the start
+function cueDeck(i) {
+  audio.decks[i].cue();
+}
+
 function togglePlay(i) {
   audio.decks[i].togglePlay();
 }
@@ -127,6 +132,7 @@ function loop(now) {
     decks.forEach((deck, i) => {
       if (state.presses.eject[i]) music.openFor(i);
       if (state.presses.play[i]) togglePlay(i);
+      if (state.presses.cue[i]) cueDeck(i);
       deck.control({ grabbed: state.grabbed[i], jogRate: state.jogRate[i], pitch: state.pitch[i], nudge: state.nudge[i], drag: state.drag[i] });
     });
     mixer.apply(state.mixer);
@@ -600,6 +606,7 @@ overlayEl.addEventListener('pointerdown', (e) => {
   }
   const hit = music.tapDevice(e.offsetX, e.offsetY); // a click or tap on EJECT / START-STOP
   if (hit?.kind === 'play') togglePlay(hit.deck);
+  if (hit?.kind === 'cue') cueDeck(hit.deck);
   else if (hit?.kind === 'mode') mapper.toggleMode(hit.deck);
 });
 overlayEl.addEventListener('pointermove', (e) => music?.pointerMove(e.offsetX, e.offsetY));
