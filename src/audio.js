@@ -1,6 +1,6 @@
 // Audio graph: two worklet decks -> per-channel 3-band EQ + fader -> crossfader gains -> master.
 import { estimateBpm } from './bpm.js';
-import { extractCover, loadCoverImage } from './cover.js';
+import { extractCover, loadCoverImage, explainNoCover } from './cover.js';
 import { EQ_KEYS, eqDb, trimDb, dbToGain, colorFilter, crossfadeGains, faderGain, masterGain } from './mixer.js';
 
 export class Deck {
@@ -24,6 +24,7 @@ export class Deck {
     this.bpm = null; // the loaded track's tempo (an estimate for your own files, exact for the demo loops), or null
     this.bpmExact = false;
     this.cover = null; // the loaded track's cover picture (an ImageBitmap) for the record's label, or null
+    this.coverNote = ''; // what happened with the cover on the last load (shown in the "loaded" message)
     this.error = null; // why the last load failed, if it did
     this._last = { grabbed: false, jogRate: 0, pitch: 0, nudge: 0, drag: 0 };
   }
@@ -61,7 +62,10 @@ export class Deck {
       this.cover = null;
       // the picture inside the file, if there is one (otherwise the label stays as it is); the track is loaded either way
       const art = await extractCover(file);
-      if (art) this.cover = await loadCoverImage(art);
+      if (art) {
+        this.cover = await loadCoverImage(art);
+        this.coverNote = this.cover ? `cover found (${art.mime.replace('image/', '')}, ${Math.round(art.data.length / 1024)} KB)` : `a ${art.mime.replace('image/', '')} picture was found but could not be shown`;
+      } else this.coverNote = `no cover: ${await explainNoCover(file)}`;
       this.loadedAt = performance.now();
       return true;
     } catch (err) {

@@ -83,7 +83,7 @@ async function start() {
     audio = await createAudio();
     music = new MusicController({ decks: audio.decks, size: () => ({ w: stage.w, h: stage.h }) });
     music.onLoad = (deck, title, ok) => {
-      say(ok ? `Loaded “${title}” into deck ${'AB'[deck]}. Press START/STOP to play it.` : audio.decks[deck].error, ok ? 6000 : 10000);
+      say(ok ? `Loaded “${title}” into deck ${'AB'[deck]}. Press START/STOP to play it. (${audio.decks[deck].coverNote})` : audio.decks[deck].error, ok ? 7000 : 10000);
     };
     status.textContent = 'Starting camera + loading hand model…';
     tracker = await makeTracker(savedDelegate);

@@ -90,3 +90,34 @@ test('extractCover reads only what it needs from a File, for each format', async
   assert.equal(await extractCover(new Blob([new Uint8Array(100)])), null);
   assert.equal(await extractCover(new Blob([])), null);
 });
+
+// ---- real-world tag quirks
+const unsync = (u8) => Uint8Array.from([...u8].flatMap((b, i, a) => (b === 0xff && (a[i + 1] === undefined || a[i + 1] === 0 || a[i + 1] >= 0xe0) ? [0xff, 0] : [b])));
+const BIG_JPEG = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0xff, 0x00, 0xff, 0xdb, 7, 7, 0xff, 0xd9]);
+
+test('ID3v2.3 with the whole tag unsynchronised: the 0xFF 0x00 pairs are undone', () => {
+  const body = bytes(apic(3, { data: BIG_JPEG }));
+  const stored = unsync(body);
+  assert.ok(stored.length > body.length, 'the test tag really was unsynchronised');
+  const tag = bytes('ID3', [3, 0, 0x80], syncsafe(stored.length), stored);
+  const pic = coverFromId3(tag);
+  assert.ok(pic, 'found');
+  assert.deepEqual([...pic.data], [...BIG_JPEG]);
+});
+
+test('ID3v2.4: a frame with a data length indicator and its own unsynchronisation', () => {
+  const inner = bytes([0], 'image/jpeg', [0], [3], [0], BIG_JPEG);
+  const stored = unsync(inner);
+  const payload = bytes(syncsafe(inner.length), stored); // the 4-byte data length indicator first
+  const frame = bytes('APIC', syncsafe(payload.length), [0, 0x03], payload); // format flags: data length indicator + unsynchronisation
+  const pic = coverFromId3(id3(4, [frame]));
+  assert.ok(pic, 'found');
+  assert.deepEqual([...pic.data], [...BIG_JPEG]);
+});
+
+test('explainNoCover says what the tag holds', async () => {
+  const { explainNoCover } = await import('../src/cover.js');
+  const tag = id3(3, [bytes('TIT2', be32(6), [0, 0], [0], 'Hello'), bytes('TPE1', be32(4), [0, 0], [0], 'Art')]);
+  assert.match(await explainNoCover(new Blob([tag, new Uint8Array(50)])), /ID3v2\.3 tag with 2 frames \(TIT2 TPE1\) but no picture/);
+  assert.match(await explainNoCover(new Blob([new Uint8Array(100)])), /no tag at the start/);
+});

@@ -22,15 +22,32 @@ const asImage = (data) => {
   return mime ? { data, mime } : null;
 };
 
+// Undo "unsynchronisation": every 0xFF 0x00 in the data was an 0xFF (the 0x00 was inserted so no false MP3 sync appears).
+// Without this a JPEG, which is full of 0xFF bytes, comes out damaged.
+export function deUnsync(u8) {
+  const out = new Uint8Array(u8.length);
+  let n = 0;
+  for (let i = 0; i < u8.length; i++) {
+    out[n++] = u8[i];
+    if (u8[i] === 0xff && u8[i + 1] === 0) i++;
+  }
+  return out.subarray(0, n);
+}
+
 // ---- ID3v2: the picture frames of a tag (the front cover, type 3, wins; otherwise the first picture)
-export function coverFromId3(u8) {
-  if (u8.length < 10 || ascii(u8, 0, 3) !== 'ID3') return null;
-  const version = u8[3];
-  const flags = u8[5];
-  const size = syncsafe(u8, 6);
+// `info` (optional) is filled with what was seen: { version, frames: [ids] }, for explaining a missing picture.
+export function coverFromId3(tag, info = {}) {
+  info.frames = [];
+  if (tag.length < 10 || ascii(tag, 0, 3) !== 'ID3') return null;
+  const version = tag[3];
+  info.version = `2.${version}`;
+  const flags = tag[5];
+  const size = syncsafe(tag, 6);
+  // (version 2.2 and 2.3 unsynchronise the whole tag; 2.4 does it frame by frame)
+  const u8 = flags & 0x80 && version < 4 ? Uint8Array.from([...tag.subarray(0, 10), ...deUnsync(tag.subarray(10, Math.min(tag.length, 10 + size)))]) : tag;
   let pos = 10;
   if (flags & 0x40 && version >= 3) pos += version === 4 ? syncsafe(u8, 10) : be32(u8, 10) + 4; // extended header
-  const end = Math.min(u8.length, 10 + size);
+  const end = flags & 0x80 && version < 4 ? u8.length : Math.min(u8.length, 10 + size);
   const pics = [];
   while (pos + (version === 2 ? 6 : 10) <= end) {
     const id = ascii(u8, pos, pos + (version === 2 ? 3 : 4));
@@ -38,8 +55,14 @@ export function coverFromId3(u8) {
     const len = version === 2 ? (u8[pos + 3] << 16) | (u8[pos + 4] << 8) | u8[pos + 5] : version === 4 ? syncsafe(u8, pos + 4) : be32(u8, pos + 4);
     const body = pos + (version === 2 ? 6 : 10);
     if (len <= 0 || body + len > u8.length) break;
+    info.frames.push(id);
     if (id === 'APIC' || id === 'PIC') {
-      const frame = u8.subarray(body, body + len);
+      let frame = u8.subarray(body, body + len);
+      if (version === 4) {
+        const fflags = u8[pos + 9];
+        if (fflags & 0x01) frame = frame.subarray(4); // a data length indicator in front
+        if (fflags & 0x02 || flags & 0x80) frame = deUnsync(frame);
+      }
       const pic = parsePictureFrame(frame, id === 'PIC');
       if (pic) pics.push(pic);
     }
@@ -176,7 +199,27 @@ export async function extractCover(file) {
   return null;
 }
 
-// A cover picture as something drawable (an ImageBitmap, at most `max` px on a side).
+// Why a file shows no cover, in a few words (for the "loaded" message).
+export async function explainNoCover(file) {
+  try {
+    const head = new Uint8Array(await file.slice(0, 16).arrayBuffer());
+    const kind = ascii(head, 0, 3) === 'ID3' ? 'ID3' : ascii(head, 0, 4) === 'fLaC' ? 'FLAC' : ascii(head, 4, 8) === 'ftyp' ? 'MP4' : null;
+    if (!kind) return 'no tag at the start of the file';
+    if (kind === 'ID3') {
+      const total = 10 + syncsafe(head, 6);
+      if (total > MAX_TAG) return `the tag is too big (${(total / 1048576).toFixed(0)} MB)`;
+      const info = {};
+      coverFromId3(new Uint8Array(await file.slice(0, total).arrayBuffer()), info);
+      return `ID3v${info.version ?? '?'} tag with ${info.frames.length} frames (${info.frames.slice(0, 8).join(' ')}) but no picture`;
+    }
+    return `a ${kind} file with no picture`;
+  } catch {
+    return 'the file could not be read';
+  }
+}
+
+// A cover picture as something drawable (an ImageBitmap, at most `max` px on a side). Resolves null when the picture
+// can't be decoded.
 export async function loadCoverImage(source, max = 512) {
   try {
     const blob = source instanceof Blob ? source : new Blob([source.data], { type: source.mime });
@@ -184,9 +227,13 @@ export async function loadCoverImage(source, max = 512) {
     const probe = await createImageBitmap(blob);
     const k = Math.min(1, max / Math.max(probe.width, probe.height));
     if (k === 1) return probe;
-    const small = await createImageBitmap(blob, { resizeWidth: Math.round(probe.width * k), resizeHeight: Math.round(probe.height * k), resizeQuality: 'medium' });
-    probe.close?.();
-    return small;
+    try {
+      const small = await createImageBitmap(blob, { resizeWidth: Math.round(probe.width * k), resizeHeight: Math.round(probe.height * k), resizeQuality: 'medium' });
+      probe.close?.();
+      return small;
+    } catch {
+      return probe; // the resize option is not supported: the full-size picture does the job
+    }
   } catch {
     return null;
   }
