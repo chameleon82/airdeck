@@ -14,6 +14,7 @@ const send = (data) => globalThis.onmessage({ data });
 const reset = () => {
   out.length = 0;
   mp.log.length = 0;
+  globalThis.__loaders?.clear?.(); // (the library's loader modules are cached per URL, see the fake)
   Object.assign(mp, { gpuFails: false, createFails: false, detectThrows: false, hands: 1 });
 };
 const bitmap = () => ({ closed: false, close() { this.closed = true; } });
@@ -90,4 +91,23 @@ test('an inference error is reported as non-fatal and the bitmap is still releas
   out.length = 0;
   await send({ type: 'frame', bitmap: bitmap(), ts: 6 });
   assert.equal(out[0].type, 'result', 'the worker carries on after an error');
+});
+
+test('creating a second detector in the same worker works (the library clears its loader global after each use)', async () => {
+  reset();
+  await send({ type: 'init', delegate: 'CPU' });
+  await send({ type: 'init', delegate: 'CPU' }); // e.g. the user switches the Detector setting
+  await send({ type: 'init', delegate: 'GPU' });
+  assert.deepEqual(out, [
+    { type: 'ready', delegate: 'CPU' },
+    { type: 'ready', delegate: 'CPU' },
+    { type: 'ready', delegate: 'GPU' },
+  ]);
+});
+
+test('GPU failing first and CPU taking over in the same worker does not hit "ModuleFactory not set"', async () => {
+  reset();
+  mp.gpuFails = true;
+  await send({ type: 'init', delegate: 'GPU' });
+  assert.deepEqual(out, [{ type: 'ready', delegate: 'CPU' }]);
 });

@@ -16,8 +16,15 @@ async function loadMediaPipe() {
   fileset = await mp.FilesetResolver.forVisionTasks(`${MP_BASE}/wasm`, true); // true: ES-module wasm loader, for module workers
 }
 
+// MediaPipe import()s its wasm loader as an ES module here, which sets a global (self.ModuleFactory) that the library
+// then clears after taking it. A browser runs a module once per URL, so creating a second detector from the same URL
+// finds the global empty and fails with "ModuleFactory not set". Each creation therefore gets its own URL (a query
+// string the server ignores), which makes the loader run again. The wasm binary itself is still fetched from cache.
+let loads = 0;
+const filesetForNextLoad = () => ({ ...fileset, wasmLoaderPath: `${fileset.wasmLoaderPath}?load=${++loads}` });
+
 function create(delegate) {
-  return mp.HandLandmarker.createFromOptions(fileset, {
+  return mp.HandLandmarker.createFromOptions(filesetForNextLoad(), {
     baseOptions: { modelAssetPath: MODEL_URL, delegate },
     // GPU processing needs a canvas to bind textures to; in a worker that is an OffscreenCanvas
     ...(delegate === 'GPU' ? { canvas: new OffscreenCanvas(1, 1) } : {}),
