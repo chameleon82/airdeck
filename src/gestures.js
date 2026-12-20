@@ -9,41 +9,99 @@ export const PITCH_RANGE = 0.08;
 export const DEFAULT_PINCH_ON = 0.27; // a pinch starts below this...
 const PINCH_HYSTERESIS = 1.45; // ...and ends (after a few frames) above this multiple of it
 const DEFAULT_CONFIRM_FRAMES = 2; // frames the pinch must hold before it grabs (filters one-frame glitches)
+// The tempo slider's accuracy follows the hand's distance: at the virtual surface or
+// closer the slider follows the hand one-to-one (coarse, quick), and the farther in front of the surface the hand is,
+// the less of its movement counts, down to TEMPO_FAR_GAIN at the far edge of the band (fine, calm).
+export const TEMPO_FAR_GAIN = 0.1;
+export function tempoGain(cm, surfaceCm) {
+  const far = Math.min(1, Math.max(0, (cm - surfaceCm) / FAR_OFFSET_CM));
+  return TEMPO_FAR_GAIN ** far;
+}
 const SLIDER_MAX_OFFSET = 0.08; // a slider cap follows the hand with the grab offset, up to this fraction of travel
 const LOST_GRACE_S = 0.15;
 // A grab is sticky: once you hold a control it keeps following your hand through wobble in the tracking.
-const KNOB_LOST_GRACE_S = 0.4; // knobs survive a longer tracking dropout (twisting the wrist hides fingers)
+const KNOB_LOST_GRACE_S = 0.6; // knobs survive a longer tracking dropout (twisting the wrist hides fingers)
 const RELEASE_FRAMES = 3; // ambiguous "fingers a bit open" frames in a row before a grab lets go...
 const HARD_OPEN = 1.35; // ...but a clearly open hand (this multiple of the release threshold) lets go at once
 const LOOSE_RATIO = 1.15; // fingers that stay this much looser than the start threshold for LOOSE_FRAMES frames let go too,
 const LOOSE_FRAMES = 8; // so relaxing the pinch a little is enough to release, without opening the hand wide
 const APPLY_LIMIT = 1.3; // a held control only follows the hand while the pinch is still this firm (so letting go never moves it)
 const HOLD_REACH = [0.6, 1.4]; // a held grab tolerates the hand drifting this far outside the reach limits
-// Touching the record without pinching (a pointing finger, like a DJ's fingertip on a real platter):
-//  - on the rim it drags: the nearer the edge, the slower (up to -BRAKE_MAX)
-//  - circling near the centre spins the label: clockwise speeds up, anticlockwise slows (up to +-SPIN_MAX)
-export const BRAKE_MAX = 0.08;
-export const SPIN_MAX = 0.08;
-const RIM_START = 0.7; // fraction of platter radius where rim drag begins
-const SPIN_MIN = 0.15; // inner dead zone around the spindle (finger jitter would read as huge angular speed)
-const SPIN_OUTER = 0.45;
-const SPIN_GAIN = 0.04; // nudge per nominal-platter angular speed of the fingertip
-const SPIN_DEADBAND = 0.5; // in units of nominal angular speed
+// Touching a record is a different gesture from grabbing a control: a FLAT HAND, four fingers extended and held together,
+// like a palm laid on a real platter (a two-finger pinch no longer grabs records). Depth is pressure: the hand has to be
+// pushed toward the camera past the "surface" (REF_CM, the calibrated comfortable distance) to touch the record at all,
+// and pressure grows over the next TOUCH_DEPTH_CM, so only a few centimetres of movement matter, and pushing harder
+// does more. What pressure does depends on the deck's mode:
+//  - VINYL: a light touch drags the record (more pressure = slower, down to a stop); pressing past LOCK_ON holds it to
+//    the hand, so turning the hand scratches (a firm hold, like a hand on the vinyl).
+//  - BEND:  the record is never held. The hand's speed around the record, in units of the record's own speed, sets the
+//    nudge: resting = full slow-down, half speed = neutral, the record's own speed or more = full speed-up (capped at
+//    +-NUDGE_MAX, scaled by pressure). Sweeping clockwise speeds the record up, anticlockwise slows it.
+// ONE VIRTUAL SURFACE for the whole device, like the glass of a touch screen, at a locked distance from the camera
+// (`surfaceCm`, 30 by default; calibration places it where the user holds a flat hand). Everything works against it:
+//  - hovering and aiming happen in FRONT of it (farther from the camera: say 33-36 cm when the surface is at 30);
+//  - a CLICK happens when the pointing fingertip passes THROUGH the surface (gets closer than surfaceCm). The fingertip's
+//    distance is the hand's distance (from its apparent size) minus how far the index finger has curled toward the camera
+//    (the tracker's per-finger depth), so curling just the finger and moving the whole hand both click, and where it
+//    clicks is where the finger was aimed before it moved. A real crossing needs the finger to have hovered above the
+//    surface for a moment first, and it must come back above before it can click again, as on real glass;
+//  - a flat hand pressed past the surface touches a record, and pressure is how far through it goes.
+// A ring around the cursor fills over the last APPROACH_CM before the surface. Within LOCK_CM of the surface the button
+// under the cursor is locked: the cursor holds still and the click goes to that button, however the finger drifts as it
+// curls or comes closer at an angle, until the hand clearly moves away.
+// A depth reading from the finger only counts in proportion to how much the finger visibly shortens (CHORD_MIN), so the
+// noisy depth estimate cannot click by itself.
+export const APPROACH_CM = 3;
+const HOVER_MIN_CM = 0.8; // "above the surface" means at least this much farther than it (a dead band avoids flicker)
+export const CHORD_MIN = 0.08; // how much the finger must shorten to count fully (calibration learns the user's own)
+const PALM_CM = 9.5; // wrist to middle knuckle, to turn normalised depth into centimetres when metric landmarks are missing
+const LOCK_CM = 4; // once the fingertip is this close to the surface (or closer) the button under the cursor is locked in...
+const LOCK_RELEASE = 0.1; // ...until the hand really moves away from it by this fraction of min(w, h)
+const POINT_EXT_LOOSE = 1.0; // a pointer stays a pointer while the finger curls (its tip no longer has to be far out)
+const POKE_BASE_MIN = 0.12;
+const POKE_BASE_MAX = 0.32;
+const POKE_TRAVEL = 0.06; // ...while the fingertip moves sideways by less than this fraction of min(w, h): a jab, not a swipe
+const POKE_REFRACTORY_S = 0.7;
+const POINT_EXT = 1.4; // the index finger is extended: its tip this many times farther from the wrist than its knuckle
+const POINTER_EASE_S = 0.07; // the cursor slides to its shifted position over about this long
+const POINT_MIN_PINCH = 0.55; // ...and the thumb is tucked away: thumb and index tips far apart (this rules out a pinch)
+const POINT_CURL = 1.3; // the other three are curled: their tips are closer than this many times their knuckle's distance
+export const TOUCH_DEPTH_CM = 4; // pressure goes from 0 at the surface to 1 this far closer to the camera
+export const NUDGE_MAX = 0.08; // pitch-bend authority at full pressure (+-8%, like the tempo range)
+const TOUCH_ON = 0.06; // pressure at which a touch starts...
+const TOUCH_OFF = 0.03; // ...and stops
+export const LOCK_ON = 0.45; // vinyl mode: pressure that holds the record to the hand...
+const LOCK_OFF = 0.3; // ...and lets it go again
+// Fingers count as together when the average gap between neighbouring fingertips is at most this fraction of the palm width
+// (measured in the image plane: fingertip depth is the noisiest part of hand tracking). Calibration measures the user's own
+// flat hand and sets this limit from it; this is the default until then.
+export const DEFAULT_FLAT_ON = 0.55;
+const FLAT_RELEASE = 1.3; // ...and they stay together until the gap grows past this multiple of the limit
+const FINGER_EXT = 1.4; // a finger is extended when its tip is this many times farther from the wrist than its knuckle
+const PAD_MIN_RADIUS = 0.12; // inside this fraction of the record radius the hand's angle is too jumpy to use
+const TOUCH_LOST_GRACE_S = 0.12;
+export const PLATTER_MODES = ['vinyl', 'bend'];
 const AIM_INDEX_WEIGHT = 0.75;
+const TOUCH_SETTLE_S = 0.8; // after a hand lets go of a record, its relaxing fingers can't grab a control (they look like a pinch)
 const AIM_MEMORY_S = 0.3; // a pinch grabs what the hand was aiming at just before the fingers closed
 const OPEN_RATIO = 0.6; // above this the fingers count as open (aiming), below it they are closing
-const TRACK_KEEP_S = 0.2;
+const TRACK_KEEP_S = 0.35; // a hand that drops out of detection this long (a fast move blurs it) is still the same hand when it returns
+const TRACK_MATCH = 0.6; // ...if it comes back within this fraction of min(w, h) of where it was
 // The screen shows only the central part of the camera frame: `margin` is the fraction of the frame cut from
 // each side (the camera watches 1 / (1 - 2 * margin) times the screen's width and height). A hand at the screen's edge is then still well inside what the camera sees, so it isn't clipped.
 export const DEFAULT_MARGIN = 0.2;
-// Hands act on a flat "touch plane" about 30-40 cm from the camera: farther than FAR_CM turns a hand grey, closer
-// than NEAR_CM turns it red, and out-of-range hands are ignored. Distance is judged from the hand's apparent size
-// ("reach": palm size as a fraction of the camera frame height). Calibration records the user's own comfortable
-// reach, and the band is centred there: FAR_CM / REF_CM of it on the far side, NEAR_CM / REF_CM on the near side.
-export const NEAR_CM = 30;
-export const FAR_CM = 40;
-export const REF_CM = 35; // the middle of the band
-export const DEFAULT_REF_REACH = 0.345; // reach at REF_CM for a typical webcam (about 45 deg vertical view) and hand
+// Hands work in a band around the virtual surface: farther than FAR_OFFSET_CM behind it turns a hand grey, closer than
+// NEAR_OFFSET_CM in front of it turns it red, and out-of-range hands are ignored. Distance is judged from the hand's
+// apparent size ("reach": palm size as a fraction of the camera frame height). Calibration records the reach of the hand
+// held AT the surface (`refReach`) and the distance of the surface is the locked number `surfaceCm`, so a distance is
+// surfaceCm * refReach / reach, in the same centimetres everywhere.
+export const DEFAULT_SURFACE_CM = 30;
+export const FAR_OFFSET_CM = 8;
+export const NEAR_OFFSET_CM = 5;
+export const REF_CM = DEFAULT_SURFACE_CM; // the default surface
+export const NEAR_CM = REF_CM - NEAR_OFFSET_CM;
+export const FAR_CM = REF_CM + FAR_OFFSET_CM;
+export const DEFAULT_REF_REACH = (0.345 * 35) / DEFAULT_SURFACE_CM; // reach at the surface for a typical webcam (about 45 deg vertical view) and hand
 export const DEFAULT_MIN_REACH = (DEFAULT_REF_REACH * REF_CM) / FAR_CM; // hand size below which a hand is too far
 export const DEFAULT_MAX_REACH = (DEFAULT_REF_REACH * REF_CM) / NEAR_CM; // above this it is too close
 const REACH_RELEASE = 0.85; // hysteresis: an engaged hand stays engaged until 15% past either threshold
@@ -60,12 +118,12 @@ const ARM_SWITCH = 0.6; // ...or another control is clearly (this factor) closer
 export function controlName(id) {
   let m;
   if ((m = /^knob(-?\d)(\w+)$/.exec(id))) return m[1] === '-1' ? m[2].toUpperCase() : `CH${+m[1] + 1} ${m[2].toUpperCase()}`;
-  if ((m = /^jog(\d)$/.exec(id))) return `DECK ${'AB'[m[1]]}`;
+  if ((m = /^mode(\d)$/.exec(id))) return `DECK ${'AB'[m[1]]} VINYL/BEND`;
   if ((m = /^play(\d)$/.exec(id))) return `DECK ${'AB'[m[1]]} START/STOP`;
   if ((m = /^eject(\d)$/.exec(id))) return `DECK ${'AB'[m[1]]} EJECT`;
   if ((m = /^tempo(\d)$/.exec(id))) return `DECK ${'AB'[m[1]]} TEMPO`;
   if ((m = /^fader(\d)$/.exec(id))) return `CH${+m[1] + 1} FADER`;
-  return { xfader: 'CROSSFADER', curve: 'CURVE', reverse: 'REVERSE', 'm:list': 'TRACK LIST', 'm:up': 'PAGE UP', 'm:down': 'PAGE DOWN', 'm:close': 'CLOSE' }[id] ?? id;
+  return { xfader: 'CROSSFADER', curve: 'CURVE', 'm:list': 'TRACK LIST', 'm:up': 'PAGE UP', 'm:down': 'PAGE DOWN', 'm:close': 'CLOSE' }[id] ?? id;
 }
 
 // Everything is laid out as fractions of the (mirrored) camera view. The mixer mirrors a DJM-250MK2:
@@ -105,6 +163,12 @@ export function layout(w, h) {
       // EJECT opens the track browser for this deck; it sits beside START/STOP
       // the display strip showing what is loaded in this deck, along the bottom of its section
       display: { x0: section.x0 + (section.x1 - section.x0) * 0.07, x1: section.x1 - (section.x1 - section.x0) * 0.07, y0: h * 0.948, y1: h * 0.978 },
+      // Pointer shift: while a finger points over this deck (above the button row), the cursor is moved down by this
+      // much, so a finger at the height of the record's centre lands on the START/STOP row and the hand barely moves
+      // between scratching and clicking. Fingers already low enough (below `limit`) point at what is under them.
+      pointer: { shift: h * 0.865 - h * 0.47, limit: h * 0.865 - h * 0.06 - h * 0.05, maxY: h * 0.865 + h * 0.04 },
+      // VINYL / BEND mode key, on the other side of START/STOP from EJECT
+      mode: { x0: cx - h * 0.215, x1: cx - h * 0.1, y0: h * 0.865 - h * 0.04, y1: h * 0.865 + h * 0.04 },
       eject: { x0: cx + h * 0.1, x1: cx + h * 0.215, y0: h * 0.865 - h * 0.04, y1: h * 0.865 + h * 0.04 },
     };
   });
@@ -147,8 +211,7 @@ export function layout(w, h) {
       meter: rect(0.39, 0.07, 0.61, 0.38),
       faders: CH_U.map((u) => rect(u - fw / pw, 0.65, u + fw / pw, 0.84)),
       xfader: rect(0.19, 0.915, 0.81, 0.965),
-      curve: rect(0.35, 0.66, 0.65, 0.72),
-      reverse: rect(0.35, 0.76, 0.65, 0.82),
+      curve: rect(0.4, 0.7, 0.6, 0.76),
     },
   };
 }
@@ -157,24 +220,26 @@ export function layout(w, h) {
 export function buildControls(w, h, modal = false) {
   const L = layout(w, h);
   const c = [];
-  const rectCtl = (id, kind, rect, extra) => c.push({ id, kind, rect, ...extra });
+  // `by` says which gestures can use a control: the pinch drives the continuous controls (tempo, knobs, faders), the
+  // pointer (a finger poke) drives the buttons; the track browser and the mixer's two keys take either.
+  const BY = { knob: ['pinch'], tempo: ['pinch'], fader: ['pinch'], xfader: ['pinch'], play: ['pointer'], eject: ['pointer'], mode: ['pointer'], toggle: ['pinch', 'pointer'], mbutton: ['pinch', 'pointer'], list: ['pinch', 'pointer'] };
+  const rectCtl = (id, kind, rect, extra) => c.push({ id, kind, rect, by: BY[kind], ...extra });
   if (modal) {
     // while the track browser is open only it reacts: its buttons first, then the list
     for (const [key, rect] of Object.entries(L.browser.buttons)) rectCtl(`m:${key}`, 'mbutton', rect, { key });
     rectCtl('m:list', 'list', L.browser.list, {});
     return c;
   }
-  L.mixer.knobs.forEach((k) => c.push({ id: `knob${k.ch}${k.key}`, kind: 'knob', cx: k.cx, cy: k.cy, r: k.r * 2, ch: k.ch, key: k.key })); // generous: the nearest knob wins where areas overlap
+  L.mixer.knobs.forEach((k) => c.push({ id: `knob${k.ch}${k.key}`, kind: 'knob', by: BY.knob, cx: k.cx, cy: k.cy, r: k.r * 2, ch: k.ch, key: k.key })); // generous: the nearest knob wins where areas overlap
   L.decks.forEach((d, i) => {
     rectCtl(`play${i}`, 'play', d.play, { deck: i });
     rectCtl(`eject${i}`, 'eject', d.eject, { deck: i });
+    rectCtl(`mode${i}`, 'mode', d.mode, { deck: i });
     rectCtl(`tempo${i}`, 'tempo', d.tempo, { deck: i });
   });
   rectCtl('curve', 'toggle', L.mixer.curve, { key: 'sharp' });
-  rectCtl('reverse', 'toggle', L.mixer.reverse, { key: 'reverse' });
   L.mixer.faders.forEach((rect, ch) => rectCtl(`fader${ch}`, 'fader', rect, { ch }));
   rectCtl('xfader', 'xfader', L.mixer.xfader, {});
-  L.decks.forEach((d, i) => c.push({ id: `jog${i}`, kind: 'jog', deck: i, cx: d.platter.cx, cy: d.platter.cy, r: d.platter.r * 1.05 }));
   return c;
 }
 
@@ -254,21 +319,60 @@ export function analyzeHand(lm, w, h, margin = 0, world = null) {
     x: (p[THUMB_TIP].x + p[INDEX_TIP].x) / 2,
     y: (p[THUMB_TIP].y + p[INDEX_TIP].y) / 2,
   };
-  // Where the hand is "pointing": weighted towards the index tip, which moves less than the thumb while closing.
-  const aim = {
-    x: AIM_INDEX_WEIGHT * p[INDEX_TIP].x + (1 - AIM_INDEX_WEIGHT) * p[THUMB_TIP].x,
-    y: AIM_INDEX_WEIGHT * p[INDEX_TIP].y + (1 - AIM_INDEX_WEIGHT) * p[THUMB_TIP].y,
-  };
-  // Pointing pose: index finger extended, the other three curled (an intentional "touch" with one finger).
-  const reachOf = (k) => dist(p[k], p[WRIST]);
-  const pointing = reachOf(INDEX_TIP) > reachOf(6) && [[12, 10], [16, 14], [20, 18]].every(([tip, pip]) => reachOf(tip) < reachOf(pip));
+  // Where the hand is aiming: exactly at the index fingertip when the finger is pointing; otherwise weighted towards the
+  // index tip, which moves less than the thumb while closing a pinch.
+  const pointing = pinchRatio >= POINT_MIN_PINCH && isPointing(world ?? p);
+  // a looser test that a pointer passes while its finger curls for a click (the tracker keeps the pointer pose through it)
+  const pointingLoose = pinchRatio >= POINT_MIN_PINCH * 0.8 && isPointing(world ?? p, POINT_EXT_LOOSE);
+  const aim = pointing || pointingLoose
+    ? { x: p[INDEX_TIP].x, y: p[INDEX_TIP].y }
+    : {
+        x: AIM_INDEX_WEIGHT * p[INDEX_TIP].x + (1 - AIM_INDEX_WEIGHT) * p[THUMB_TIP].x,
+        y: AIM_INDEX_WEIGHT * p[INDEX_TIP].y + (1 - AIM_INDEX_WEIGHT) * p[THUMB_TIP].y,
+      };
   // Palm centre: unlike the thumb-index midpoint it doesn't move when the fingers open, so sliders follow this.
   const palm = { x: 0, y: 0 };
   for (const k of PALM_MCPS) {
     palm.x += p[k].x / PALM_MCPS.length;
     palm.y += p[k].y / PALM_MCPS.length;
   }
-  return { lm, pinchRatio, point, palm, aim, tip: p[INDEX_TIP], pointing, roll: palmAngle(p), reach: handReach(p, h, 1 - 2 * margin), points: p };
+  // Where a flat hand touches: the middle of the four fingertips.
+  const pad = { x: 0, y: 0 };
+  for (const k of FINGER_TIPS) {
+    pad.x += p[k].x / FINGER_TIPS.length;
+    pad.y += p[k].y / FINGER_TIPS.length;
+  }
+  // The index finger's flex, for the finger-only click: how long it looks (tip to knuckle, in palm lengths) and how far
+  // the tip is closer to the camera than the knuckle (cm; positive = closer). Metric landmarks give the depth directly;
+  // otherwise it is estimated from the normalised depth, which shares the image's scale.
+  const chord = dist(p[INDEX_TIP], p[5]) / size;
+  const crop = 1 / (1 - 2 * margin);
+  const tipDepthCm = world ? (world[5].z - world[INDEX_TIP].z) * 100 : (((lm[5].z ?? 0) - (lm[INDEX_TIP].z ?? 0)) * w * crop / size) * PALM_CM;
+  return { lm, pinchRatio, point, palm, aim, pad, pointing, pointingLoose, chord, tipDepthCm, tip: p[INDEX_TIP], fingers: fingerShape(world ?? p), roll: palmAngle(p), reach: handReach(p, h, 1 - 2 * margin), points: p };
+}
+
+// Are the four fingers extended and held together? `gap` is the largest distance between neighbouring fingertips as a
+// fraction of the palm width (about 0.25 for fingers pressed together, 0.6 or more when spread), `extended` is false
+// for a fist or curled fingers. Only ratios of distances are used, so it works on image or metric world landmarks.
+const FINGER_TIPS = [8, 12, 16, 20];
+const FINGER_MCPS = [5, 9, 13, 17];
+// The pointer pose: index finger extended, middle, ring and little finger curled. Only ratios of distances, so it works
+// on image or metric world landmarks.
+export function isPointing(P, extension = POINT_EXT) {
+  const d3 = (a, b) => Math.hypot(P[a].x - P[b].x, P[a].y - P[b].y, (P[a].z ?? 0) - (P[b].z ?? 0));
+  const extended = d3(8, WRIST) >= extension * d3(5, WRIST);
+  const curled = [[12, 9], [16, 13], [20, 17]].every(([tip, mcp]) => d3(tip, WRIST) < POINT_CURL * d3(mcp, WRIST));
+  return extended && curled;
+}
+
+export function fingerShape(P) {
+  const d2 = (a, b) => Math.hypot(P[a].x - P[b].x, P[a].y - P[b].y);
+  const d3 = (a, b) => Math.hypot(P[a].x - P[b].x, P[a].y - P[b].y, (P[a].z ?? 0) - (P[b].z ?? 0));
+  const width = d2(5, 17) || 1;
+  // the AVERAGE gap (one outlying finger, usually the little one, should not decide it), in the image plane
+  const gap = (d2(8, 12) + d2(12, 16) + d2(16, 20)) / 3 / width;
+  const extended = FINGER_TIPS.every((tip, i) => d3(tip, WRIST) >= FINGER_EXT * d3(FINGER_MCPS[i], WRIST));
+  return { gap, extended };
 }
 
 // Apparent hand size / view height: a distance proxy (bigger = closer to the camera). Takes the larger of
@@ -306,16 +410,22 @@ function hitScore(ctl, pt, pad) {
 }
 
 export class GestureMapper {
-  constructor({ margin = DEFAULT_MARGIN, pinchOn = DEFAULT_PINCH_ON, confirmFrames = DEFAULT_CONFIRM_FRAMES, refReach = DEFAULT_REF_REACH } = {}) {
+  constructor({ margin = DEFAULT_MARGIN, pinchOn = DEFAULT_PINCH_ON, confirmFrames = DEFAULT_CONFIRM_FRAMES, refReach = DEFAULT_REF_REACH, flatOn = DEFAULT_FLAT_ON, surfaceCm = DEFAULT_SURFACE_CM } = {}) {
     this.margin = margin;
+    this.surfaceCm = surfaceCm;
+    this.flatOn = flatOn;
     this.pinchOn = pinchOn;
     this.confirmFrames = confirmFrames;
-    this.grabs = []; // { ctl, last, fx, fy, lostSince, jog?, anchorY?, anchorVal? }
+    this.grabs = []; // { ctl, last, fx, fy, lostSince, anchorY?, anchorVal? }
     this.pitch = [0, 0];
     this.jogRate = [0, 0];
+    this.platterMode = ['bend', 'bend']; // per deck: 'vinyl' (hold and scratch) or 'bend' (nudge the speed)
+    this._pl = [0, 1].map(() => ({ touching: false, locked: false, trackId: null, angle: null, t: 0, omega: 0, lastContact: -Infinity }));
     this.mixer = defaultMixer();
     this.setReference(refReach);
     this.knobSweep = KNOB_SWEEP;
+    this.chordMin = CHORD_MIN;
+    this.sideCal = {}; // what calibration measured for the left ('L') and right ('R') hand: { reach, on, flatOn, sweep }
     this.browser = null; // { count, scroll } while the track browser is open: then only it reacts to hands
     this._modal = false;
     this._lockout = new Set(); // hands whose pinch was already held when the browser opened or closed
@@ -326,17 +436,57 @@ export class GestureMapper {
     this._controls = [];
   }
 
-  // Centre the 30-40 cm band on the hand size (reach) the user finds most comfortable.
-  setReference(refReach) {
-    this.refReach = refReach;
-    this.minReach = (refReach * REF_CM) / FAR_CM;
-    this.maxReach = (refReach * REF_CM) / NEAR_CM;
+  // Per-hand calibration: each hand reads a little differently to the camera (size, pinch, finger gap, wrist twist). Its
+  // readings are rescaled so the shared thresholds suit both: a hand whose pinch reads 20% tighter than the shared
+  // threshold gets its ratio stretched by 20%, and so on.
+  setSides(sides) {
+    this.sideCal = sides ?? {};
   }
 
-  // Estimated distance in cm from a hand's reach, for a typical webcam and hand (an estimate: it only reads
-  // right if the camera's field of view and the hand are typical).
+  _sideScale(side) {
+    const c = this.sideCal?.[side];
+    if (!c) return null;
+    // a hand never reads more than about a third different from the shared values: a wild number means a bad measurement
+    const k = (v, lo = 0.75, hi = 1.33) => clamp(v, lo, hi);
+    return {
+      reach: c.reach ? k(this.refReach / c.reach, 0.7, 1.43) : 1,
+      pinch: c.on ? k(this.pinchOn / c.on) : 1,
+      flat: c.flatOn ? k(this.flatOn / c.flatOn) : 1,
+      roll: c.sweep ? k(this.knobSweep / c.sweep, 0.6, 1.67) : 1,
+    };
+  }
+
+  // Put the surface where the hand has size `refReach` (calibration), and derive the band around it.
+  setReference(refReach) {
+    this.refReach = refReach;
+    this._band();
+  }
+
+  // Lock the surface at `cm` from the camera: the number the whole device works against (it sets the scale of every
+  // "few centimetres": the click depth, the pressure range, the band).
+  setSurface(cm) {
+    this.surfaceCm = cm;
+    this._band();
+  }
+
+  _band() {
+    this.minReach = (this.refReach * this.surfaceCm) / (this.surfaceCm + FAR_OFFSET_CM);
+    this.maxReach = (this.refReach * this.surfaceCm) / (this.surfaceCm - NEAR_OFFSET_CM);
+  }
+
+  // Distance in cm from a hand's reach, in the locked scale (the calibrated hand is exactly at the surface).
   distanceCm(reach) {
-    return (REF_CM * DEFAULT_REF_REACH) / reach;
+    return (this.surfaceCm * this.refReach) / reach;
+  }
+
+  toggleMode(deck) {
+    this.platterMode[deck] = this.platterMode[deck] === 'vinyl' ? 'bend' : 'vinyl';
+    this._pl[deck] = { ...this._pl[deck], locked: false };
+    return this.platterMode[deck];
+  }
+
+  get flatOff() {
+    return this.flatOn * FLAT_RELEASE;
   }
 
   get pinchOff() {
@@ -358,6 +508,7 @@ export class GestureMapper {
       this._controls = buildControls(w, h, modal);
       const L = layout(w, h);
       this._platters = L.decks.map((d) => d.platter);
+      this._pointerGeo = L.decks.map((d) => ({ x0: d.section.x0, x1: d.section.x1, ...d.pointer }));
       this._browserGeo = L.browser;
       this.grabs = []; // opening or closing the browser lets go of everything held
     }
@@ -378,7 +529,17 @@ export class GestureMapper {
       if (!info || info.pinchRatio >= this.pinchOn) this._lockout.delete(id);
     }
     const used = new Set();
-    const presses = { play: [false, false], eject: [false, false] };
+    const presses = { play: [false, false], eject: [false, false], mode: [false, false] };
+
+    // pokes (the pointer-finger "click"): fire whatever is under the fingertip from before it jabbed forward
+    const pokes = this._detectPokes(infos, t, m);
+    for (const poke of pokes) {
+      const ctl = poke.ctl ?? this._pick({ x: poke.x, y: poke.y }, pad, undefined, 'pointer');
+      if (ctl) {
+        poke.control = ctl.id;
+        this._poke(ctl, poke, presses);
+      }
+    }
 
     // Existing grabs stick to the nearest hand. Knobs only care about the twist, not where the hand is, so they
     // follow any nearby hand; the others tolerate a generous drift. A grab ends when the fingers clearly open
@@ -392,7 +553,7 @@ export class GestureMapper {
       const usable = (info, i) => !used.has(i) && (info.active || info.holdOk);
       let best = infos.findIndex((info, i) => info.track === g.track && usable(info, i));
       if (best < 0) {
-        let bestD = m * (g.ctl.kind === 'knob' ? 0.9 : 0.6);
+        let bestD = m * (g.ctl.kind === 'knob' ? 1.5 : 0.7); // a knob follows the twist only, so it may be picked up again anywhere
         infos.forEach((info, i) => {
           if (!usable(info, i) || claimed.has(info.track) || info.pinchRatio >= this.pinchOff) return;
           const d = dist(info.point, g.last);
@@ -410,12 +571,14 @@ export class GestureMapper {
       if (best >= 0) {
         const info = infos[best];
         used.add(best);
+        if (g.lostSince !== null && g.lostSince !== undefined && g.track === infos[best].track) this._resync(g, info, t); // back after a dropout: carry on from here, no jump
         g.lostSince = null;
         const r = info.pinchRatio;
         if (r >= this.pinchOff) {
           g.openFrames = (g.openFrames ?? 0) + 1;
           if (r >= this.pinchOff * HARD_OPEN || g.openFrames >= RELEASE_FRAMES) {
             used.delete(best); // this hand is free again
+            this._released(g, t, `fingers opened (${r.toFixed(2)}, lets go above ${this.pinchOff.toFixed(2)})`);
             return false;
           }
           return true; // ambiguous frame: hold the control where it is, don't act on it
@@ -425,6 +588,7 @@ export class GestureMapper {
         g.looseFrames = r >= this.pinchOn * LOOSE_RATIO ? (g.looseFrames ?? 0) + 1 : 0;
         if (g.looseFrames >= LOOSE_FRAMES) {
           used.delete(best);
+          this._released(g, t, `pinch relaxed (${r.toFixed(2)}, firm is under ${(this.pinchOn * LOOSE_RATIO).toFixed(2)})`);
           return false;
         }
         // the control only follows the hand while the pinch is firm, so the finger movement of letting go can't move it
@@ -432,7 +596,12 @@ export class GestureMapper {
         return true;
       }
       g.lostSince ??= t;
-      return t - g.lostSince <= (g.ctl.kind === 'knob' ? KNOB_LOST_GRACE_S : LOST_GRACE_S);
+      const keep = t - g.lostSince <= (g.ctl.kind === 'knob' ? KNOB_LOST_GRACE_S : LOST_GRACE_S);
+      if (!keep) {
+        const own = infos.find((info) => info.track === g.track);
+        this._released(g, t, own ? `hand out of range (${own.cm.toFixed(0)} cm)` : 'the camera lost the hand');
+      }
+      return keep;
     });
     // a pinch on the track list that was let go without moving much is a tap on the track it started on
     for (const g of heldBefore) {
@@ -445,18 +614,22 @@ export class GestureMapper {
       if (used.has(i) || !info.active || info.pinchRatio >= this.pinchOn) return;
       const tr = info.track;
       if (this._lockout.has(tr.id)) return; // still holding the pinch that was there when the browser opened or closed
+      if (t - (tr.touchT ?? -Infinity) < TOUCH_SETTLE_S) {
+        this._lockout.add(tr.id); // a hand just coming off a record: this "pinch" is only the fingers relaxing, ignore it until they open
+        return;
+      }
       if (tr.pinchFrames < this.confirmFrames) return; // not held long enough yet
       const free = (c) => !this.grabs.some((g) => g.ctl.id === c.id);
-      const remembered = t - tr.openT < AIM_MEMORY_S && tr.openArmed && free(tr.openArmed) ? tr.openArmed : null;
-      const ctl = remembered ?? this._pick(tr.p, pad, free);
+      const remembered = t - tr.openT < AIM_MEMORY_S && tr.openArmed && tr.openArmed.by.includes('pinch') && free(tr.openArmed) ? tr.openArmed : null;
+      const ctl = remembered ?? this._pick(tr.p, pad, free, 'pinch');
       if (!ctl) return;
       used.add(i);
       const g = { ctl, track: tr, fx: new OneEuro(), fy: new OneEuro(), lostSince: null };
       const pt = { x: g.fx.filter(info.point.x, t), y: g.fy.filter(info.point.y, t) };
       g.last = pt;
-      if (ctl.kind === 'jog') {
-        g.jog = { angle: Math.atan2(pt.y - ctl.cy, pt.x - ctl.cx), omega: 0, t };
-        this.jogRate[ctl.deck] = 0; // grabbing the record stops it
+      if (ctl.kind === 'mode') {
+        this.toggleMode(ctl.deck);
+        presses.mode[ctl.deck] = true;
       } else if (ctl.kind === 'knob') {
         g.rollPrev = info.roll;
         g.theta = 0; // twist accumulated since the grab, unwrapped
@@ -479,12 +652,9 @@ export class GestureMapper {
       this.grabs.push(g);
     });
 
-    const grabbed = [0, 1].map((d) => this.grabs.some((g) => g.ctl.kind === 'jog' && g.ctl.deck === d));
-    grabbed.forEach((on, d) => {
-      if (!on) this.jogRate[d] = 0;
-    });
-
-    const touch = this._modal ? [{ brake: 0, spin: 0 }, { brake: 0, spin: 0 }] : this._touch(infos, used, t);
+    // Records: a flat hand pressed toward the camera (see the constants at the top). Not part of the pinch grabs.
+    const touch = this._modal ? this._noTouch(t) : this._platterTouch(infos, t);
+    const grabbed = touch.map((x) => x.locked);
 
     // controls under hands that are not holding anything yet (shown as a hover highlight)
     const hover = new Set();
@@ -505,15 +675,131 @@ export class GestureMapper {
       pitch: [...this.pitch],
       presses,
       ui: this._ui,
+      pokes: pokes.map(({ x, y, control }) => ({ x, y, control })),
       touch,
-      nudge: touch.map((x) => x.brake + x.spin),
+      nudge: touch.map((x) => x.nudge),
+      drag: touch.map((x) => x.drag),
+      mode: [...this.platterMode],
       mixer: this.mixer,
       active: new Set(this.grabs.map((g) => g.ctl.id)),
       hover,
+      surfaceCm: this.surfaceCm,
       pinchOn: this.pinchOn,
       pinchOff: this.pinchOff,
+      released: this._lastRelease && t - this._lastRelease.t < 4 ? this._lastRelease : null, // why the last grab ended, for the hints
       hands: infos,
     };
+  }
+
+  _released(g, t, why) {
+    this._lastRelease = { id: g.ctl.id, name: controlName(g.ctl.id), why, t };
+  }
+
+  // How far the cursor is moved down for a finger pointing at `p`: over a deck (in its column, above the button row)
+  // the cursor goes down by the deck's pointer shift; in the mixer, in the track browser, or already low: not at all.
+  _pointerShift(p, pointing) {
+    if (!pointing || this._modal) return 0;
+    const geo = this._pointerGeo?.find((g) => p.x >= g.x0 && p.x <= g.x1);
+    return geo && p.y < geo.limit ? geo.shift : 0;
+  }
+
+  // The lowest the shifted cursor may go: the bottom of the button row.
+  _shiftCeiling(p) {
+    const geo = this._pointerGeo?.find((g) => p.x >= g.x0 && p.x <= g.x1);
+    return geo ? geo.maxY : Infinity;
+  }
+
+  // Click detection against the virtual surface (see the comment at the top). Returns the clicks that fired this frame:
+  // where (the aimed position from just before the finger moved), and for which hand.
+  _detectPokes(infos, t, m) {
+    const median = (xs) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
+    const S = this.surfaceCm;
+    const fired = [];
+    for (const info of infos) {
+      const tr = info.track;
+      info.poke = { progress: 0, tipCm: null };
+      tr.pokeProgress = 0;
+      const prevLock = tr.lock;
+      tr.lock = null;
+      tr.locked = false;
+      const h = tr.hist ?? [];
+      if (!info.active || !info.pointing || this._lockout.has(tr.id)) {
+        tr.hoverStart = undefined;
+        continue;
+      }
+      const base = h.filter((s) => t - s.t >= POKE_BASE_MIN && t - s.t <= POKE_BASE_MAX);
+      // the pointer must have been up and steady for the whole base window already, not just have appeared
+      if (base.length < 3 || h.length < 4 || t - h[0].t < POKE_BASE_MAX) continue;
+      // pointing steadily for the whole window up to now, not just this frame
+      if (!h.every((s) => s.pointing || t - s.t > POKE_BASE_MAX)) {
+        tr.hoverStart = undefined;
+        continue;
+      }
+      // where the fingertip is relative to the surface: the hand's distance, minus how far the finger has curled toward
+      // the camera (only counted in proportion to how much the finger visibly shortens, so depth noise cannot click)
+      const recent = h.slice(-3);
+      const handCm = (S * this.refReach) / median(recent.map((s) => s.reach));
+      const chordBase = median(base.map((s) => s.chord));
+      const chordDrop = chordBase > 0 ? (chordBase - median(recent.map((s) => s.chord))) / chordBase : 0;
+      const curl = Math.max(0, median(recent.map((s) => s.dz)) - median(base.map((s) => s.dz)));
+      const tipCm = handCm - clamp(chordDrop / this.chordMin, 0, 1) * curl;
+      info.poke.tipCm = tipCm;
+      // close to the surface the button under the cursor is locked, until the hand clearly moves away from it
+      if (tipCm >= S + LOCK_CM) tr.lockBroken = false;
+      else if (!tr.lockBroken) {
+        const lock = prevLock ?? (tr.armed ? { ctl: tr.armed, x: tr.p.x, y: tr.p.y } : null);
+        if (lock && Math.hypot(tr.raw.x - tr.pRaw.x, tr.raw.y - tr.pRaw.y) <= m * LOCK_RELEASE) tr.lock = lock;
+        else if (prevLock) tr.lockBroken = true; // the hand moved away: no new lock until the finger has come back out
+        tr.locked = !!tr.lock;
+      }
+      info.poke.progress = clamp((S + APPROACH_CM - tipCm) / APPROACH_CM, 0, 1);
+      tr.pokeProgress = info.poke.progress;
+      if (tipCm >= S + HOVER_MIN_CM) tr.hoverStart ??= t; // hovering in front of the surface
+      if (tipCm >= S) continue; // not through it yet
+      const hovered = tr.hoverStart !== undefined && t - tr.hoverStart >= POKE_BASE_MIN;
+      tr.hoverStart = undefined; // through the surface: it has to come back out before it can click again
+      if (!hovered || t < (tr.pokeReadyAt ?? 0)) continue;
+      if (tr.lock) {
+        tr.pokeReadyAt = t + POKE_REFRACTORY_S;
+        fired.push({ x: tr.lock.x, y: tr.lock.y, ctl: tr.lock.ctl, info });
+        continue;
+      }
+      // a click goes straight through: if the fingertip swept across the screen meanwhile it was a move, not a click
+      const anchor = base[Math.floor(base.length / 2)];
+      const last = h[h.length - 1];
+      if ([...base, last].some((s) => Math.hypot(s.x - anchor.x, s.y - anchor.y) > m * POKE_TRAVEL)) continue;
+      tr.pokeReadyAt = t + POKE_REFRACTORY_S;
+      fired.push({ x: anchor.x, y: anchor.y, info });
+    }
+    return fired;
+  }
+
+  // What a poke does to the control it landed on (the same as a pinch press for the one-shot keys).
+  _poke(ctl, poke, presses) {
+    switch (ctl.kind) {
+      case 'play':
+        presses.play[ctl.deck] = true;
+        break;
+      case 'eject':
+        presses.eject[ctl.deck] = true;
+        break;
+      case 'mode':
+        this.toggleMode(ctl.deck);
+        presses.mode[ctl.deck] = true;
+        break;
+      case 'toggle':
+        this.mixer[ctl.key] = !this.mixer[ctl.key];
+        break;
+      case 'mbutton':
+        this._ui.presses.push(ctl.key);
+        break;
+      case 'list': {
+        const row = rowAt(poke.y, this._browserGeo, this.browser.scroll, this.browser.count);
+        if (row !== null) this._ui.picks.push(row);
+        break;
+      }
+      default: // knobs, sliders: not clickable
+    }
   }
 
   // The control each hand is "armed" on (shown as the hover highlight, and what a pinch will grab). It is sticky: an
@@ -523,18 +809,50 @@ export class GestureMapper {
     for (const info of infos) {
       const tr = info.track;
       const score = (c) => hitScore(c, tr.p, pad);
-      const best = this._pick(tr.p, pad);
-      const cur = tr.armed && this._controls.find((c) => c.id === tr.armed.id);
+      const gesture = info.pointing ? 'pointer' : 'pinch';
+      const best = this._pick(tr.p, pad, undefined, gesture);
+      const cur = tr.armed && this._controls.find((c) => c.id === tr.armed.id && c.by.includes(gesture));
       let armed = best;
       if (cur && score(cur) <= STICKY_RANGE) armed = !best || best.id === cur.id || score(best) >= ARM_SWITCH * score(cur) ? cur : best;
+      if (info.pointing && tr.lock) armed = tr.lock.ctl; // a locked button stays the target
       tr.armed = armed ?? null;
-      if (info.pinchRatio > OPEN_RATIO) tr.openArmed = tr.armed;
+      if (info.pinchRatio > OPEN_RATIO && !info.pointing) tr.openArmed = tr.armed;
     }
   }
 
   // One line saying what this hand is doing or why nothing is happening (shown next to its cursor).
   _status(info) {
     if (!info.active) return `${info.zone === 'near' ? 'too close' : 'move closer'} (${info.cm.toFixed(0)} cm)`;
+    if (info.touchDeck !== undefined) {
+      const d = info.touchDeck;
+      const nudge = this._pl[d].nudge ?? 0;
+      const what =
+        this.platterMode[d] === 'vinyl'
+          ? this._pl[d].locked
+            ? 'holding it: turn your hand to scratch'
+            : 'slowing it'
+          : nudge > 0.004
+            ? `speeding it up ${(nudge * 100).toFixed(1)}%`
+            : nudge < -0.004
+              ? `slowing it ${(nudge * 100).toFixed(1)}% (sweep clockwise to speed it up)`
+              : 'holding its speed';
+      return `DECK ${'AB'[d]} ${what} · pressure ${Math.round(info.pressure * 100)}%`;
+    }
+    // An open hand over a record that is not touching it: say exactly what is missing.
+    const over = this._platters.findIndex((pl) => Math.hypot(info.track.pad.x - pl.cx, info.track.pad.y - pl.cy) <= pl.r);
+    if (over >= 0 && !info.pointing && info.pinchRatio >= this.pinchOn && !this.grabs.some((g) => g.track === info.track)) {
+      const deck = `DECK ${'AB'[over]}`;
+      const f = info.fingers;
+      if (!f.extended) return `${deck}: straighten your four fingers (they look curled)`;
+      if (!info.flat) return `${deck}: put your four fingers together (gap ${f.gap.toFixed(2)}, needs under ${this.flatOn.toFixed(2)})`;
+      const cmBehind = this.distanceCm(info.track.reach) - (this.surfaceCm - TOUCH_ON * TOUCH_DEPTH_CM);
+      return `${deck}: fingers together ✓ · push ${Math.max(0, cmBehind).toFixed(1)} cm closer to the camera to touch`;
+    }
+    if (info.pointing && !this.grabs.some((g) => g.track === info.track)) {
+      const name = info.track.armed ? controlName(info.track.armed.id) : null;
+      const depth = Math.round((info.poke?.progress ?? 0) * 100);
+      return name ? `pointing at ${name} · poke toward the camera to click${depth > 5 ? ` (${depth}%)` : ''}` : 'pointing: aim at a key or a track, then poke toward the camera';
+    }
     const held = this.grabs.find((g) => g.track === info.track);
     if (held) return `holding ${controlName(held.ctl.id)}`;
     const name = info.track.armed ? controlName(info.track.armed.id) : null;
@@ -547,20 +865,49 @@ export class GestureMapper {
   _track(infos, t, m) {
     const free = this.tracks.filter((tr) => t - tr.seen <= TRACK_KEEP_S);
     const next = [];
-    for (const info of infos) {
-      let best = -1;
-      let bestD = m * 0.45;
-      free.forEach((tr, k) => {
-        const d = dist(tr.raw, info.aim);
-        if (d < bestD) {
-          bestD = d;
-          best = k;
-        }
-      });
-      const tr = best >= 0 ? free.splice(best, 1)[0] : { id: ++this._trackId, fx: new OneEuro(1.5, 0.01), fy: new OneEuro(1.5, 0.01), tx: new OneEuro(1.5, 0.01), ty: new OneEuro(1.5, 0.01), openT: -Infinity };
+    // Match hands to tracks by the closest pairs first (not hand by hand in detector order), so two hands that come close
+    // together can't swap identities and hand a grab to the other, open, hand.
+    const pairs = [];
+    infos.forEach((info, i) => free.forEach((tr, k) => pairs.push({ i, k, d: dist(tr.raw, info.aim) })));
+    pairs.sort((a, b) => a.d - b.d);
+    const matched = new Map();
+    const taken = new Set();
+    for (const { i, k, d } of pairs) {
+      if (d >= m * TRACK_MATCH || matched.has(i) || taken.has(k)) continue;
+      matched.set(i, free[k]);
+      taken.add(k);
+    }
+    infos.forEach((info, i) => {
+      const tr = matched.get(i) ?? { id: ++this._trackId, fx: new OneEuro(1.5, 0.01), fy: new OneEuro(1.5, 0.01), px: new OneEuro(2, 0.02), py: new OneEuro(2, 0.02), openT: -Infinity };
+      // which hand: by which half of the screen it is in (with a margin, so a hand near the middle doesn't flip)
+      const mid = (this._size ? Number(this._size.split('x')[0]) : 0) / 2;
+      const margin = mid * 0.08;
+      tr.side = tr.side === 'L' ? (info.aim.x > mid + margin ? 'R' : 'L') : tr.side === 'R' ? (info.aim.x < mid - margin ? 'L' : 'R') : info.aim.x < mid ? 'L' : 'R';
+      info.side = tr.side;
+      info.pinchRaw = info.pinchRatio;
+      const k = this._sideScale(tr.side);
+      if (k) {
+        info.pinchRatio *= k.pinch;
+        info.reach *= k.reach;
+        info.fingers = { ...info.fingers, gap: info.fingers.gap * k.flat };
+      }
+      info.rollScale = k?.roll ?? 1;
       tr.raw = info.aim;
-      tr.p = { x: tr.fx.filter(info.aim.x, t), y: tr.fy.filter(info.aim.y, t) };
-      tr.tip = { x: tr.tx.filter(info.tip.x, t), y: tr.ty.filter(info.tip.y, t) };
+      const dtPrev = tr.seen === undefined ? 0 : t - tr.seen;
+      // a pointer stays a pointer while its finger curls for a click
+      tr.pointing = info.pointing || (!!tr.pointing && info.pointingLoose);
+      info.pointing = tr.pointing;
+      // while a button is locked for the click the cursor holds still on it
+      if (!(tr.pointing && tr.locked && tr.pRaw)) {
+        tr.pRaw = { x: tr.fx.filter(info.aim.x, t), y: tr.fy.filter(info.aim.y, t) }; // where the hand points, smoothed
+      }
+      // The cursor is that point, moved down onto the button row while a finger points over a deck (it eases there, so
+      // you see it slide down when you change from a flat hand to a pointer).
+      const targetShift = this._pointerShift(tr.pRaw, info.pointing);
+      tr.shift = (tr.shift ?? 0) + (targetShift - (tr.shift ?? 0)) * (1 - Math.exp(-dtPrev / POINTER_EASE_S));
+      info.cursorShift = tr.shift;
+      tr.p = tr.shift === 0 ? tr.pRaw : { x: tr.pRaw.x, y: Math.min(tr.pRaw.y + tr.shift, this._shiftCeiling(tr.pRaw)) };
+      tr.pad = { x: tr.px.filter(info.pad.x, t), y: tr.py.filter(info.pad.y, t) }; // where a flat hand touches
       tr.wasPinching = tr.isPinching ?? false; // as of the previous frame
       tr.isPinching = info.pinchRatio < this.pinchOff;
       tr.pinchFrames = info.pinchRatio < this.pinchOn ? (tr.pinchFrames ?? 0) + 1 : 0;
@@ -577,20 +924,31 @@ export class GestureMapper {
       info.active = tr.engaged;
       info.holdOk = tr.reach > this.minReach * HOLD_REACH[0] && tr.reach < this.maxReach * HOLD_REACH[1];
       info.zone = tr.engaged ? 'ok' : tr.reach <= lo ? 'far' : 'near';
+      // Four fingers together and extended (a flat hand), with hysteresis so a slightly loose hand doesn't flicker.
+      tr.flat = info.fingers.extended && info.fingers.gap <= (tr.flat ? this.flatOff : this.flatOn);
+      info.flat = tr.flat;
+      // Pressure: how far past the "surface" (the calibrated comfortable distance) the hand is pushed toward the camera.
+      const cmFromSurface = this.surfaceCm - this.distanceCm(tr.reach); // positive when through the surface
+      tr.pressure = clamp(cmFromSurface / TOUCH_DEPTH_CM, 0, 1);
+      info.pressure = tr.pressure;
+      // a short history of the pointer (the cursor, after the shift), for detecting pokes
+      (tr.hist ??= []).push({ t, reach: info.reach, pointing: info.pointing, chord: info.chord, dz: info.tipDepthCm, x: tr.p.x, y: tr.p.y });
+      while (tr.hist.length && t - tr.hist[0].t > 0.6) tr.hist.shift();
       info.cm = this.distanceCm(tr.reach);
       tr.seen = t;
       info.track = tr;
       next.push(tr);
-    }
-    this.tracks = next.concat(free);
+    });
+    this.tracks = next.concat(free.filter((_, k) => !taken.has(k)));
   }
 
   // The nearest control whose hit area contains `pt`.
-  _pick(pt, pad, accept = () => true) {
+  // The nearest control under `pt` that this gesture ('pinch' or 'pointer') may use.
+  _pick(pt, pad, accept = () => true, gesture = null) {
     let best = null;
     let bestScore = 1;
     for (const c of this._controls) {
-      if (!accept(c)) continue;
+      if (!accept(c) || (gesture && !c.by.includes(gesture))) continue;
       const s = hitScore(c, pt, pad);
       if (s < bestScore) {
         bestScore = s;
@@ -600,37 +958,90 @@ export class GestureMapper {
     return best;
   }
 
-  // Pointing-finger touches on the records: rim drag (brake) and spindle spin (nudge). Not accumulated,
-  // recomputed every frame, so lifting the finger lets go immediately.
-  _touch(infos, used, t) {
-    const touch = [{ brake: 0, spin: 0 }, { brake: 0, spin: 0 }];
-    infos.forEach((info, i) => {
-      const tr = info.track;
-      let spinning = false;
-      if (info.active && info.pointing && !used.has(i)) {
-        this._platters.forEach((pl, d) => {
-          const dx = tr.tip.x - pl.cx;
-          const dy = tr.tip.y - pl.cy;
-          const rho = Math.hypot(dx, dy) / pl.r;
-          if (rho >= RIM_START && rho <= 1.05) {
-            const depth = clamp((rho - RIM_START) / (1 - RIM_START), 0, 1);
-            touch[d].brake = Math.min(touch[d].brake, -BRAKE_MAX * depth);
-          } else if (rho >= SPIN_MIN && rho <= SPIN_OUTER) {
-            spinning = true;
-            const angle = Math.atan2(dy, dx);
-            const sp = tr.spin?.deck === d ? tr.spin : (tr.spin = { deck: d, angle, omega: 0, t });
-            const dt = Math.max(t - sp.t, 1e-3);
-            sp.omega += 0.4 * (wrapAngle(angle - sp.angle) / dt - sp.omega);
-            sp.angle = angle;
-            sp.t = t;
-            const speed = Math.max(0, Math.abs(sp.omega) / NOMINAL_OMEGA - SPIN_DEADBAND);
-            touch[d].spin = Math.sign(sp.omega) * Math.min(SPIN_MAX, SPIN_GAIN * speed);
-          }
-        });
+  // Both records, nothing touching (the track browser is open, or no hands).
+  _noTouch() {
+    this.jogRate = [0, 0];
+    this._pl.forEach((st) => Object.assign(st, { touching: false, locked: false, trackId: null, angle: null, omega: 0 }));
+    return [0, 1].map((d) => ({ contact: false, pressure: 0, locked: false, mode: this.platterMode[d], drag: 0, nudge: 0, point: null }));
+  }
+
+  // A flat hand laid on a record. The hand whose finger pad is over the record and pressed hardest wins. What the
+  // pressure does depends on the deck's mode (see the constants at the top). Recomputed every frame, so lifting the
+  // hand lets go at once (after a very short grace, so one lost frame does not drop a held record).
+  _platterTouch(infos, t) {
+    return this._platters.map((pl, d) => {
+      const st = this._pl[d];
+      const mode = this.platterMode[d];
+      const out = { contact: false, pressure: 0, locked: false, mode, drag: 0, nudge: 0, point: null };
+      let best = null;
+      for (const info of infos) {
+        if (!info.active || !info.flat) continue;
+        if (info.pinchRatio < this.pinchOff || this.grabs.some((g) => g.track === info.track)) continue; // a pinching hand is holding a control, not touching the record
+        const tr = info.track;
+        info.flatOver = info.flatOver ?? (Math.hypot(tr.pad.x - pl.cx, tr.pad.y - pl.cy) <= pl.r ? d : undefined);
+        if (Math.hypot(tr.pad.x - pl.cx, tr.pad.y - pl.cy) > pl.r) continue; // the pad is not on this record
+        const sameHand = st.touching && st.trackId === tr.id;
+        if (tr.pressure <= (sameHand ? TOUCH_OFF : TOUCH_ON)) continue; // hovering above the surface
+        if (!best || tr.pressure > best.track.pressure) best = info;
       }
-      if (!spinning) tr.spin = null;
+
+      if (!best) {
+        // lost contact: a held record survives a single dropped frame, nothing else does
+        if (st.locked && t - st.lastContact < TOUCH_LOST_GRACE_S) {
+          out.locked = true;
+          out.contact = true;
+          out.pressure = LOCK_OFF;
+          return out;
+        }
+        Object.assign(st, { touching: false, locked: false, trackId: null, angle: null, omega: 0, nudge: 0 });
+        this.jogRate[d] = 0;
+        return out;
+      }
+
+      const tr = best.track;
+      best.touchDeck = d;
+      tr.touchT = t;
+      const p = tr.pressure;
+      // the hand's angular speed around the record's centre (clockwise positive, in units of the platter's own speed)
+      const dx = tr.pad.x - pl.cx;
+      const dy = tr.pad.y - pl.cy;
+      if (st.trackId !== tr.id || st.angle === null) {
+        st.angle = Math.atan2(dy, dx);
+        st.omega = 0;
+      } else {
+        const angle = Math.atan2(dy, dx);
+        const dt = Math.max(t - st.t, 1e-3);
+        const inst = Math.hypot(dx, dy) > pl.r * PAD_MIN_RADIUS ? wrapAngle(angle - st.angle) / dt : 0;
+        st.omega += 0.4 * (inst - st.omega);
+        st.angle = angle;
+      }
+      st.t = t;
+      st.touching = true;
+      st.trackId = tr.id;
+      st.lastContact = t;
+      const handRate = st.omega / NOMINAL_OMEGA;
+
+      out.contact = true;
+      out.pressure = p;
+      out.point = tr.pad;
+      if (mode === 'vinyl') {
+        st.locked = st.locked ? p > LOCK_OFF : p >= LOCK_ON;
+        if (st.locked) {
+          out.locked = true;
+          this.jogRate[d] = clamp(handRate, -8, 8); // the record turns exactly as the hand does
+        } else {
+          const x = clamp(p / LOCK_ON, 0, 1);
+          out.drag = x * x * (3 - 2 * x); // a light touch slows the record, more pressure slows it more
+          this.jogRate[d] = 0;
+        }
+      } else {
+        st.locked = false;
+        this.jogRate[d] = 0;
+        out.nudge = p * clamp(2 * handRate - 1, -1, 1) * NUDGE_MAX; // rest -> -8%, half the record's speed -> 0, its speed or more -> +8%
+        st.nudge = out.nudge;
+      }
+      return out;
     });
-    return touch;
   }
 
   // After a grab re-binds to a hand it lost, restart its reference points at the hand's current pose so the
@@ -639,10 +1050,7 @@ export class GestureMapper {
     g.fx.reset();
     g.fy.reset();
     g.last = { x: g.fx.filter(info.point.x, t), y: g.fy.filter(info.point.y, t) };
-    if (g.jog) {
-      g.jog.angle = Math.atan2(g.last.y - g.ctl.cy, g.last.x - g.ctl.cx);
-      g.jog.t = t;
-    } else if (g.ctl.kind === 'knob') {
+    if (g.ctl.kind === 'knob') {
       g.rollPrev = info.roll;
       g.fPrev = g.fr.filter(g.theta, t);
     } else if (g.ctl.kind === 'tempo' || g.ctl.kind === 'fader' || g.ctl.kind === 'xfader') {
@@ -682,9 +1090,6 @@ export class GestureMapper {
     const pt = fresh ? g.last : { x: g.fx.filter(raw.x, t), y: g.fy.filter(raw.y, t) };
     g.last = pt;
     switch (c.kind) {
-      case 'jog':
-        this._jog(g, pt, t);
-        break;
       case 'tempo':
       case 'fader':
       case 'xfader': {
@@ -702,8 +1107,19 @@ export class GestureMapper {
           g.offset = clamp(pt[sl.axis] - (sl.a0 + sl.n * len), -SLIDER_MAX_OFFSET * len, SLIDER_MAX_OFFSET * len);
         }
         const palm = fresh ? g.palm0 : { x: g.pfx.filter(info.palm.x, t), y: g.pfy.filter(info.palm.y, t) };
-        const p = g.pin0[sl.axis] + (palm[sl.axis] - g.palm0[sl.axis]);
-        sl.set(clamp((p - g.offset - sl.a0) / len, 0, 1));
+        // the tempo counts the hand's movement in proportion to its distance (finer when farther); the others one-to-one
+        let move = palm[sl.axis] - g.palm0[sl.axis];
+        if (c.kind === 'tempo') {
+          if (fresh) {
+            g.accum = 0;
+            g.prevP = palm[sl.axis];
+          } else {
+            g.accum += (palm[sl.axis] - g.prevP) * tempoGain(info.cm, this.surfaceCm);
+            g.prevP = palm[sl.axis];
+          }
+          move = g.accum;
+        }
+        sl.set(clamp((g.pin0[sl.axis] + move - g.offset - sl.a0) / len, 0, 1));
         break;
       }
       case 'list': {
@@ -714,7 +1130,7 @@ export class GestureMapper {
         break;
       }
       case 'knob': {
-        g.theta += wrapAngle(info.roll - g.rollPrev);
+        g.theta += wrapAngle(info.roll - g.rollPrev) * (info.rollScale ?? 1);
         g.rollPrev = info.roll;
         const f = g.fr.filter(g.theta, t);
         // incremental, so a knob pinned at its end stop reverses as soon as you twist back
@@ -724,20 +1140,5 @@ export class GestureMapper {
       }
       default: // play and the toggles are one-shot presses
     }
-  }
-
-  _jog(g, pt, t) {
-    const { cx, cy, r, deck } = g.ctl;
-    const jog = g.jog;
-    const rx = pt.x - cx;
-    const ry = pt.y - cy;
-    if (Math.hypot(rx, ry) > (r / 1.05) * 0.12) {
-      const angle = Math.atan2(ry, rx);
-      const dt = Math.max(t - jog.t, 1e-3);
-      jog.omega += 0.5 * (wrapAngle(angle - jog.angle) / dt - jog.omega);
-      jog.angle = angle;
-      this.jogRate[deck] = clamp(jog.omega / NOMINAL_OMEGA, -8, 8);
-    }
-    jog.t = t;
   }
 }

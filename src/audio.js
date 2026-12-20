@@ -20,7 +20,7 @@ export class Deck {
     this.loadedAt = -Infinity; // when the last track was loaded from the library
     this.loading = null; // title of the track being decoded, while that is happening
     this.error = null; // why the last load failed, if it did
-    this._last = { grabbed: false, jogRate: 0, pitch: 0, nudge: 0 };
+    this._last = { grabbed: false, jogRate: 0, pitch: 0, nudge: 0, drag: 0 };
   }
 
   load(buffer) {

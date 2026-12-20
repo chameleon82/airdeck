@@ -1,12 +1,12 @@
 import { createAudio } from './audio.js';
 import { HandTracker, HAND_CONNECTIONS } from './hands.js';
 import { createTracker } from './hands-worker.js';
-import { GestureMapper, analyzeHand, NEAR_CM, FAR_CM } from './gestures.js';
-import { Calibration, CLOSED_ZONE_MAX, OPEN_ZONE_MIN, TWIST_TARGET } from './calibration.js';
+import { GestureMapper, analyzeHand, DEFAULT_REF_REACH, FAR_OFFSET_CM, NEAR_OFFSET_CM } from './gestures.js';
+import { Calibration, CLOSED_ZONE_MAX, OPEN_ZONE_MIN, TWIST_TARGET, CLICK_DROP_ON, CLICKS_NEEDED } from './calibration.js';
 import { Stage } from './scene.js';
 import { FullscreenKeeper } from './fullscreen.js';
 import { MusicController } from './music.js';
-import { tracksFromDirectory, tracksFromFileList, trackTitle } from './library.js';
+import { tracksFromDirectory, tracksFromFileList } from './library.js';
 
 const $ = (id) => document.getElementById(id);
 const video = $('video');
@@ -53,7 +53,6 @@ function fit() {
 
 function togglePlay(i) {
   audio.decks[i].togglePlay();
-  $(`play${i}`).textContent = `${audio.decks[i].playing ? 'Pause' : 'Play'} ${'AB'[i]}`;
 }
 
 const coarse = matchMedia('(pointer: coarse)').matches;
@@ -84,7 +83,6 @@ async function start() {
     audio = await createAudio();
     music = new MusicController({ decks: audio.decks, size: () => ({ w: stage.w, h: stage.h }) });
     music.onLoad = (deck, title, ok) => {
-      $(`play${deck}`).textContent = `Play ${'AB'[deck]}`;
       say(ok ? `Loaded “${title}” into deck ${'AB'[deck]}. Press START/STOP to play it.` : audio.decks[deck].error, ok ? 6000 : 10000);
     };
     status.textContent = 'Starting camera + loading hand model…';
@@ -119,10 +117,11 @@ function loop(now) {
     mapper.browser = music.mapperView(); // while the track browser is open, hands only act on it
     state = mapper.update(detected.landmarks, now / 1000, { w: stage.w, h: stage.h }, detected.world);
     music.applyUi(state.ui);
+    for (const poke of state.pokes) stage.addRipple(poke.x, poke.y); // a ring where a poke clicked
     decks.forEach((deck, i) => {
       if (state.presses.eject[i]) music.openFor(i);
       if (state.presses.play[i]) togglePlay(i);
-      deck.control({ grabbed: state.grabbed[i], jogRate: state.jogRate[i], pitch: state.pitch[i], nudge: state.nudge[i] });
+      deck.control({ grabbed: state.grabbed[i], jogRate: state.jogRate[i], pitch: state.pitch[i], nudge: state.nudge[i], drag: state.drag[i] });
     });
     mixer.apply(state.mixer);
   }
@@ -135,6 +134,7 @@ function loop(now) {
     angles: decks.map((d) => d.angle),
     state,
     playing: decks.map((d) => d.playing),
+    modes: mapper.platterMode,
     levels: mixer.levels(),
     decks: decks.map((d) => ({ title: d.title, loading: d.loading, error: d.error, justLoaded: now - d.loadedAt < 2500 })),
     browser: browserView,
@@ -144,15 +144,23 @@ function loop(now) {
   lastLoop = now;
 
   const reaches = (state?.hands ?? []).map((hd) => `${hd.cm.toFixed(0)}cm`).join('/');
-  const pinches = (state?.hands ?? []).map((hd) => hd.pinchRatio.toFixed(2)).join('/');
+  const pinches = (state?.hands ?? []).map((hd) => (Math.abs(hd.pinchRaw - hd.pinchRatio) > 0.005 ? `${hd.pinchRatio.toFixed(2)} (raw ${hd.pinchRaw.toFixed(2)})` : hd.pinchRatio.toFixed(2))).join('/');
   const idle = tracker.landmarker && tracker.stats.lastAt && now - tracker.stats.lastAt > 2000;
   const warn = tracker.error ? ` · ⚠ ${tracker.error}` : idle ? ' · ⚠ no camera frames reaching the detector' : !tracker.stats.frames ? ' · waiting for the first frame…' : '';
-  hud.textContent =
-    `${tracker.label ?? '…'} f${tracker.stats.frames}/h${tracker.stats.withHands} · cam ${fps.toFixed(0)} fps · infer ${tracker.inferMs.toFixed(0)} ms · draw ${drawMs.toFixed(0)} ms @${loopFps.toFixed(0)} fps · dist ${reaches || '-'} · pinch ${pinches || '-'} (on <${mapper.pinchOn.toFixed(2)}) · ` +
+  const full =
+    `surface ${mapper.surfaceCm} cm · ${tracker.label ?? '…'} f${tracker.stats.frames}/h${tracker.stats.withHands} · cam ${fps.toFixed(0)} fps · infer ${tracker.inferMs.toFixed(0)} ms · draw ${drawMs.toFixed(0)} ms @${loopFps.toFixed(0)} fps · dist ${reaches || '-'} · pinch ${pinches || '-'} (on <${mapper.pinchOn.toFixed(2)}) · ` +
     decks
       .map((d, i) => `${'AB'[i]} ${d.rate.toFixed(2)}x ${((state?.pitch[i] ?? 0) * 100).toFixed(1)}%${state?.grabbed[i] ? ' GRAB' : ''}`)
       .join(' · ') + warn + (tracker.note ? ` · ℹ ${tracker.note}` : '') + (noteText && now < noteUntil ? ` · ♪ ${noteText}` : '');
+  // with debug info off only a problem is shown (no camera frames, a detector error)
+  hud.textContent = debug.checked ? full : warn.replace(/^ · /, '');
+  hud.hidden = !hud.textContent;
 }
+
+// Debug info: the line of numbers at the top left (off: only warnings are shown)
+const debug = $('debug');
+debug.checked = localStorage.getItem('debug') !== '0';
+debug.addEventListener('change', () => localStorage.setItem('debug', debug.checked ? '1' : '0'));
 
 // Margin: the screen shows only the central crop of the camera frame (see DEFAULT_MARGIN in gestures.js)
 const margin = $('margin');
@@ -238,25 +246,27 @@ const cpCtx = cp.hand.getContext('2d');
 let calib = null;
 const deg = (rad) => `${Math.abs((rad * 180) / Math.PI).toFixed(0)}°`;
 const CP_TITLES = {
-  distance: 'Hold your hands where you will play, about 30–40 cm from the camera',
-  closed: 'Pinch: touch your thumb and index fingertips together',
-  open: 'Open: spread your thumb and index finger wide apart',
-  twist: 'Twist: keep pinching and turn your hand left and right, as far as is comfortable',
+  distance: 'Hold both hands flat, four fingers straight and together, where you want the virtual surface: the plane you will click through',
+  closed: 'Pinch with both hands: touch your thumb and index fingertips together',
+  open: 'Open both hands: spread your thumb and index finger wide apart',
+  twist: 'Twist: keep pinching with both hands and turn them left and right, as far as is comfortable',
+  click: 'Click: point one finger on each hand and curl just the fingertip toward the camera and back, like tapping a key',
   done: 'Calibrated',
   failed: 'That did not work, try again',
 };
 // What the gauge shows in each step: its range, the target zone, and the labels at both ends.
 const PINCH_ENDS = ['0 = fingertips touching', '1 = wide apart'];
 const GAUGES = {
-  distance: { lo: 15, hi: 70, zone: () => [NEAR_CM, FAR_CM], ends: ['15 cm (too close)', '70 cm (far)'] },
+  distance: { lo: 15, hi: 70, zone: () => [mapper.surfaceCm - NEAR_OFFSET_CM, mapper.surfaceCm + FAR_OFFSET_CM], ends: ['15 cm (too close)', '70 cm (far)'] },
   closed: { lo: 0, hi: 1, zone: () => [0, CLOSED_ZONE_MAX], ends: PINCH_ENDS },
   open: { lo: 0, hi: 1, zone: () => [OPEN_ZONE_MIN, 1], ends: PINCH_ENDS },
+  click: { lo: 0, hi: 0.3, zone: () => [CLICK_DROP_ON, 0.3], ends: ['finger straight', 'finger curled ►'] },
   twist: { lo: -1.6, hi: 1.6, zone: (c) => (c.range ? [c.range.min, c.range.max] : null), ends: ['◄ turn left', 'turn right ►'] },
 };
 
 function openCalibration() {
   if (!audio) return;
-  calib = new Calibration();
+  calib = new Calibration({ both: true });
   mapper.update([], performance.now() / 1000, { w: stage.w, h: stage.h }); // let go of anything held
   cp.panel.hidden = false;
   cp.done.hidden = true;
@@ -271,7 +281,10 @@ function closeCalibration() {
 function stepCalibration(now, detected) {
   if (!detected || calib.phase === 'done' || calib.phase === 'failed') return; // no new frame, or finished
   const infos = detected.landmarks.map((lm, i) => analyzeHand(lm, stage.w, stage.h, mapper.margin, detected.world[i]));
-  calib.update(infos.map((i) => ({ pinch: i.pinchRatio, reach: i.reach, roll: i.roll })), now / 1000);
+  // which hand is which: the left-most is the left one; a single hand by the half of the screen it is in
+  const sideOf = (info) => (infos.length > 1 ? (info.aim.x <= Math.min(...infos.map((x) => x.aim.x)) ? 'L' : 'R') : info.aim.x < stage.w / 2 ? 'L' : 'R');
+  infos.forEach((i) => (i.side = sideOf(i)));
+  calib.update(infos.map((i) => ({ side: i.side, pinch: i.pinchRatio, reach: i.reach, roll: i.roll, gap: i.fingers.gap, extended: i.fingers.extended, pointing: i.pointing || i.pointingLoose, chord: i.chord })), now / 1000);
   if (calib.phase === 'done') applyCalibration(calib.result);
   renderCalibration(infos);
 }
@@ -282,7 +295,17 @@ function applyCalibration(r) {
   pinch.value = r.on;
   showPinch();
   mapper.setReference(r.refReach);
+  if (r.flatOn !== undefined) {
+    mapper.flatOn = r.flatOn;
+    localStorage.setItem('flatOn', String(r.flatOn));
+  }
   mapper.knobSweep = r.sweep;
+  mapper.setSides(r.sides);
+  localStorage.setItem('sides', JSON.stringify(r.sides ?? {}));
+  if (r.chordMin !== undefined) {
+    mapper.chordMin = r.chordMin;
+    localStorage.setItem('chordMin', String(r.chordMin));
+  }
   localStorage.setItem('pinchOn', String(r.on));
   localStorage.setItem('refReach', String(r.refReach));
   localStorage.setItem('knobSweep', String(r.sweep));
@@ -304,7 +327,8 @@ function renderCalibration(infos) {
     cp.zone.style.left = at(zone[0]);
     cp.zone.style.width = `${parseFloat(at(zone[1])) - parseFloat(at(zone[0]))}%`;
   }
-  const value = ph === 'distance' ? (calib.reading === null ? null : mapper.distanceCm(calib.reading)) : calib.reading;
+  // (while placing the surface the distance is read with the default camera model: the new reference is not set yet)
+  const value = ph === 'distance' ? (calib.reading === null ? null : (mapper.surfaceCm * DEFAULT_REF_REACH) / calib.reading) : calib.reading;
   cp.marker.hidden = value === null || finished;
   cp.marker.style.left = at(value ?? g.lo);
   cp.marker.classList.toggle('ok', calib.inZone);
@@ -314,19 +338,26 @@ function renderCalibration(infos) {
     finished || value === null
       ? value === null && !finished ? 'no hand in view' : ''
       : ph === 'distance'
-        ? `about ${value.toFixed(0)} cm (an estimate from your hand's size)`
+        ? `about ${value.toFixed(0)} cm (an estimate from your hand's size)${calib.gap === null ? '' : ` · fingers gap ${calib.gap.toFixed(2)}`}`
         : ph === 'twist'
           ? `turned ${deg(value)} ${value < 0 ? 'left' : 'right'}, covered ${calib.range ? deg(calib.range.max - calib.range.min) : '0°'} so far (need ${deg(TWIST_TARGET)})`
-          : `reading ${value.toFixed(2)}`;
+          : ph === 'click'
+            ? `finger curled ${(value * 100).toFixed(0)}% (a click starts at ${(CLICK_DROP_ON * 100).toFixed(0)}%) · clicks: left ${calib.clicks.L}/${CLICKS_NEEDED}, right ${calib.clicks.R}/${CLICKS_NEEDED}`
+            : `reading ${value.toFixed(2)}`;
+  if (!finished && calib.both && ph !== 'click') {
+    const mark = (s) => (calib.sidesOk.has(s) ? '✓' : calib.sidesSeen.has(s) ? '…' : 'not in view');
+    cp.reading.textContent += `${cp.reading.textContent ? ' · ' : ''}left hand ${mark('L')} · right hand ${mark('R')}`;
+  }
   cp.fill.style.width = `${calib.progress * 100}%`;
   if (ph === 'done') {
     const r = calib.result;
-    const near = mapper.distanceCm(mapper.maxReach).toFixed(0);
-    const far = mapper.distanceCm(mapper.minReach).toFixed(0);
+    const S = mapper.surfaceCm;
     cp.msg.textContent =
-      `Hands act on a flat zone from about ${near} to ${far} cm (an estimate): farther turns grey, closer turns red. ` +
+      `The virtual surface is locked at ${S} cm. Hover your pointer in front of it (${S + 3}–${S + 6} cm) and go through it to click; a flat hand pressed through it touches a record. Farther than ${S + FAR_OFFSET_CM} cm a hand turns grey, closer than ${S - NEAR_OFFSET_CM} cm red. ` +
       `A grab starts when your pinch reads below ${mapper.pinchOn.toFixed(2)} and lets go above ${mapper.pinchOff.toFixed(2)}. ` +
-      `A knob sweeps its full range over ${deg(mapper.knobSweep)} of hand twist.`;
+      `A knob sweeps its full range over ${deg(mapper.knobSweep)} of hand twist. ` +
+      (Object.keys(r.sides ?? {}).length ? `Your left and right hand are calibrated separately. ` : '') +
+      (r.chordMin !== undefined ? `A click counts when your fingertip curls ${(r.chordMin * 200).toFixed(0)}% or more of the way.` : '');
   } else {
     cp.msg.textContent = calib.message;
   }
@@ -370,42 +401,56 @@ function drawCalibHand(infos) {
     return;
   }
   const wantOpen = calib.phase === 'open';
-  const best = infos.reduce((a, b) => ((wantOpen ? b.pinchRatio > a.pinchRatio : b.pinchRatio < a.pinchRatio) ? b : a));
   const aspect = (video.videoWidth || 16) / (video.videoHeight || 9);
-  const pts = best.lm.map((p) => ({ x: (1 - p.x) * aspect, y: p.y }));
-  const xs = pts.map((p) => p.x);
-  const ys = pts.map((p) => p.y);
-  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
-  const k = 0.82 * Math.min(W / (x1 - x0 || 1), H / (y1 - y0 || 1));
-  const at = (p) => ({ x: W / 2 + (p.x - (x0 + x1) / 2) * k, y: H / 2 + (p.y - (y0 + y1) / 2) * k });
-  g.strokeStyle = 'rgba(160,170,185,0.8)';
-  g.lineWidth = 3;
-  g.lineCap = 'round';
-  g.beginPath();
-  for (const [a, b] of HAND_CONNECTIONS) {
-    g.moveTo(at(pts[a]).x, at(pts[a]).y);
-    g.lineTo(at(pts[b]).x, at(pts[b]).y);
+  // one hand per side: the one this step cares about most
+  const bySide = {};
+  for (const info of infos) {
+    const cur = bySide[info.side ?? 'L'];
+    if (!cur || (wantOpen ? info.pinchRatio > cur.pinchRatio : info.pinchRatio < cur.pinchRatio)) bySide[info.side ?? 'L'] = info;
   }
-  g.stroke();
-  const [th, ix] = [at(pts[4]), at(pts[8])];
-  const col = calib.inZone ? '#4cff8a' : '#ffb347';
-  g.strokeStyle = col;
-  g.lineWidth = 3;
-  g.setLineDash([6, 5]);
-  g.beginPath();
-  g.moveTo(th.x, th.y);
-  g.lineTo(ix.x, ix.y);
-  g.stroke();
-  g.setLineDash([]);
-  g.fillStyle = col;
-  for (const p of [th, ix]) {
+  const shown = Object.entries(bySide);
+  shown.forEach(([side, info]) => {
+    const cell = shown.length > 1 ? { x0: side === 'L' ? 0 : W / 2, w: W / 2 } : { x0: 0, w: W };
+    const pts = info.lm.map((p) => ({ x: (1 - p.x) * aspect, y: p.y }));
+    const xs = pts.map((p) => p.x);
+    const ys = pts.map((p) => p.y);
+    const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    const k = 0.82 * Math.min(cell.w / (x1 - x0 || 1), H / (y1 - y0 || 1));
+    const at = (p) => ({ x: cell.x0 + cell.w / 2 + (p.x - (x0 + x1) / 2) * k, y: H / 2 + (p.y - (y0 + y1) / 2) * k });
+    const ok = calib.sidesOk.has(side);
+    g.strokeStyle = ok ? 'rgba(76,255,138,0.75)' : 'rgba(160,170,185,0.8)';
+    g.lineWidth = 3;
+    g.lineCap = 'round';
     g.beginPath();
-    g.arc(p.x, p.y, 9, 0, Math.PI * 2);
-    g.fill();
-  }
+    for (const [a, b] of HAND_CONNECTIONS) {
+      g.moveTo(at(pts[a]).x, at(pts[a]).y);
+      g.lineTo(at(pts[b]).x, at(pts[b]).y);
+    }
+    g.stroke();
+    const [th, ix] = [at(pts[4]), at(pts[8])];
+    const col = ok ? '#4cff8a' : '#ffb347';
+    g.strokeStyle = col;
+    g.setLineDash([6, 5]);
+    g.beginPath();
+    g.moveTo(th.x, th.y);
+    g.lineTo(ix.x, ix.y);
+    g.stroke();
+    g.setLineDash([]);
+    g.fillStyle = col;
+    for (const p of [th, ix]) {
+      g.beginPath();
+      g.arc(p.x, p.y, 9, 0, Math.PI * 2);
+      g.fill();
+    }
+  });
 }
 
 $('calib').addEventListener('click', openCalibration);
+// back to the built-in defaults (the page reloads: press Start again)
+$('resetCalib').addEventListener('click', () => {
+  for (const key of ['sides', 'chordMin', 'flatOn', 'refReach', 'knobSweep', 'pinchOn']) localStorage.removeItem(key);
+  location.reload();
+});
 $('cpCancel').addEventListener('click', closeCalibration);
 cp.done.addEventListener('click', closeCalibration);
 addEventListener('keydown', (e) => {
@@ -418,7 +463,13 @@ const saved = (key) => {
   return v > 0 ? v : null;
 };
 if (saved('refReach')) mapper.setReference(saved('refReach'));
+if (saved('surfaceCm')) mapper.setSurface(saved('surfaceCm'));
 if (saved('knobSweep')) mapper.knobSweep = saved('knobSweep');
+if (saved('flatOn')) mapper.flatOn = saved('flatOn');
+if (saved('chordMin')) mapper.chordMin = saved('chordMin');
+try {
+  mapper.setSides(JSON.parse(localStorage.getItem('sides') ?? '{}'));
+} catch {}
 
 // Detector backend: 'auto' (CPU on phones, GPU elsewhere), or force one. Switching re-creates the model live.
 const delegateSel = $('delegate');
@@ -428,6 +479,18 @@ delegateSel.addEventListener('change', () => {
   tracker.verdict = null; // choosing by hand clears what the self-check had decided
   localStorage.removeItem('gpuVerdict');
   tracker.setDelegate(delegateSel.value).catch((err) => console.error(err));
+});
+
+// The virtual surface: the locked distance (in cm) the whole device works against. Hover in front of it, click by going
+// through it. Changing the number changes the scale of every "few centimetres" (click depth, pressure range, band).
+const surfaceInput = $('surface');
+surfaceInput.value = mapper.surfaceCm;
+const showSurface = () => ($('surfaceVal').textContent = `${mapper.surfaceCm}`);
+showSurface();
+surfaceInput.addEventListener('input', () => {
+  mapper.setSurface(Number(surfaceInput.value));
+  localStorage.setItem('surfaceCm', surfaceInput.value);
+  showSurface();
 });
 
 const hints = $('hints');
@@ -440,16 +503,6 @@ hints.addEventListener('change', () => {
 
 $('start').addEventListener('click', start);
 $('menuBtn').addEventListener('click', () => $('controls').classList.toggle('open'));
-[0, 1].forEach((i) => {
-  $(`play${i}`).addEventListener('click', () => togglePlay(i));
-  $(`file${i}`).addEventListener('click', () => fullscreen.willOpenDialog());
-  $(`file${i}`).addEventListener('change', async (e) => {
-    fullscreen.restore();
-    const f = e.target.files[0];
-    if (f) music.onLoad(i, trackTitle(f.name), await audio.decks[i].loadTrack(f, trackTitle(f.name)));
-    e.target.value = '';
-  });
-});
 addEventListener('keydown', (e) => {
   if (!audio || $('controls').hidden) return;
   if (e.key === '1') togglePlay(0);
@@ -498,6 +551,7 @@ overlayEl.addEventListener('pointerdown', (e) => {
   }
   const hit = music.tapDevice(e.offsetX, e.offsetY); // a click or tap on EJECT / START-STOP
   if (hit?.kind === 'play') togglePlay(hit.deck);
+  else if (hit?.kind === 'mode') mapper.toggleMode(hit.deck);
 });
 overlayEl.addEventListener('pointermove', (e) => music?.pointerMove(e.offsetX, e.offsetY));
 overlayEl.addEventListener('pointerup', (e) => music?.pointerUp(e.offsetX, e.offsetY));

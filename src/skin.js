@@ -295,14 +295,14 @@ function mixerPanel(g, L, u) {
     text(g, String(ch + 1), xc, f.y0 - 17 * u, 22 * u, { weight: '700', color: 'rgba(255,255,255,0.88)' });
   });
 
-  // curve / reverse key wells
-  for (const b of [M.curve, M.reverse]) {
+  // curve key well
+  {
+    const b = M.curve;
     rr(g, b.x0 - 4 * u, b.y0 - 4 * u, b.x1 - b.x0 + 8 * u, b.y1 - b.y0 + 8 * u, 7 * u);
     g.fillStyle = 'rgba(0,0,0,0.5)';
     g.fill();
   }
   text(g, 'CROSS F. CURVE', X(0.5), M.curve.y0 - 11 * u, 6.8 * u, { color: 'rgba(255,255,255,0.6)', spacing: 0.4 });
-  text(g, 'CROSS F. DIRECTION', X(0.5), M.reverse.y0 - 11 * u, 6.8 * u, { color: 'rgba(255,255,255,0.6)', spacing: 0.4 });
 
   // crossfader
   const x = M.xfader;
@@ -437,7 +437,7 @@ export function drawStartStop(g, rect, { on, pressed = false, highlight = null }
   glow(g, highlight, () => circ(g, cx, cy, R * 1.26));
 }
 
-// Rectangular key with an LED (curve / reverse).
+// Rectangular key with an LED (the crossfader curve, the deck's VINYL / BEND).
 export function drawKey(g, rect, label, { on, highlight = null }) {
   const w = rect.x1 - rect.x0;
   const h = rect.y1 - rect.y0;
@@ -643,7 +643,7 @@ export function drawBrowser(g, w, h, geo, ui) {
     g.fill();
   }
 
-  text(g, 'Pinch a track to load it  ·  pinch and drag to scroll', (p.x0 + p.x1) / 2, p.y1 - 22 * u, 12 * u, { color: 'rgba(255,255,255,0.5)' });
+  text(g, 'Point a finger at a track and poke it toward the camera to load it  ·  or pinch it  ·  pinch and drag to scroll', (p.x0 + p.x1) / 2, p.y1 - 22 * u, 12 * u, { color: 'rgba(255,255,255,0.5)' });
   if (ui.loading) {
     rr(g, p.x0 + 60 * u, (p.y0 + p.y1) / 2 - 36 * u, p.x1 - p.x0 - 120 * u, 72 * u, 12 * u);
     g.fillStyle = 'rgba(8,9,11,0.95)';

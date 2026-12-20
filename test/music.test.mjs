@@ -201,3 +201,11 @@ test('while the browser is open, taps go to the browser and EJECT/START-STOP tap
   assert.equal(c.tapDevice(...mid(d[1].eject)), null);
   assert.equal(c.browser.deck, 0, 'the other deck did not take over');
 });
+
+test('a click or tap on the VINYL/BEND key is reported for the page to act on', () => {
+  const { c } = controller();
+  const d = layout(W, H).decks;
+  assert.deepEqual(c.tapDevice(...mid(d[0].mode)), { kind: 'mode', deck: 0 });
+  assert.deepEqual(c.tapDevice(...mid(d[1].mode)), { kind: 'mode', deck: 1 });
+  assert.equal(c.open, false);
+});

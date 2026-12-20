@@ -16,11 +16,10 @@ test('crossfader: centre passes both, ends cut the opposite deck', () => {
   assert.deepEqual(crossfadeGains(0.25), [1, 0.5]);
 });
 
-test('crossfader sharp curve only cuts at the very ends; reverse flips sides', () => {
+test('crossfader sharp curve only cuts at the very ends', () => {
   assert.deepEqual(crossfadeGains(0.5, { sharp: true }), [1, 1]);
   assert.deepEqual(crossfadeGains(0.1, { sharp: true }), [1, 1]);
   assert.deepEqual(crossfadeGains(1, { sharp: true }), [0, 1]);
-  assert.deepEqual(crossfadeGains(0, { reverse: true }), [0, 1]);
 });
 
 test('trim: flat in the centre, -30 dB floor, +9 dB max', () => {

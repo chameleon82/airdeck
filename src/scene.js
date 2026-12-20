@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { layout } from './gestures.js';
-import { HAND_CONNECTIONS } from './hands.js';
+import { HandPainter, pressureColor } from './handdraw.js';
 import { meterSegments } from './mixer.js';
 import { drawBackground, drawKnob, drawCap, drawStartStop, drawKey, drawMeter, drawEject, drawDeckDisplay, drawBrowser, setLite, isLite } from './skin.js';
 
@@ -96,9 +96,14 @@ export class Stage {
     this.w = 1;
     this.h = 1;
     this.hints = true; // per-hand status text next to the cursor
+    this.ripples = []; // clicks that just happened: { x, y, t }, drawn as expanding rings
     this.dprCap = 2;
     this.overlayEvery = 0; // ms between redraws of the animated overlay (0 = every frame)
     this._lastOverlay = 0;
+  }
+
+  addRipple(x, y) {
+    this.ripples.push({ x, y, t: performance.now() });
   }
 
   // 'high' = full detail. 'low' = for phones: lower resolution canvases, no blurred shadows in the animated parts,
@@ -137,40 +142,45 @@ export class Stage {
   }
 
   // decks: [{ title, loading, error }] for the labels; browser: the track browser's state, or null when closed
-  render({ angles, state, playing, levels, decks = [], browser = null }) {
+  render({ angles, state, playing, levels, decks = [], browser = null, modes = ['bend', 'bend'] }) {
     this.platters.forEach((p, i) => (p.rotation.z = -angles[i])); // clockwise on screen
     this.renderer.render(this.scene, this.camera);
     const now = performance.now();
     if (now - this._lastOverlay >= this.overlayEvery) {
       this._lastOverlay = now;
-      this._drawOverlay(state, playing, levels, decks, browser);
+      this._drawOverlay(state, playing, levels, decks, browser, modes);
     }
   }
 
-  _drawOverlay(state, playing, levels, decks, browser) {
+  _drawOverlay(state, playing, levels, decks, browser, modes = ['bend', 'bend']) {
     const { g, w, h } = this;
     const u = h / 720;
     const L = layout(w, h);
     const mixer = state?.mixer;
     const mark = (id) => (state?.active.has(id) ? 'active' : state?.hover.has(id) ? 'hover' : null);
     g.clearRect(0, 0, w, h);
+    const onTop = []; // drawn after the hands
+    // draw a control now, and again on top of the hands while it is being held, so a hand never hides what it is turning
+    const draw = (id, fn) => {
+      fn();
+      if (state?.active.has(id)) onTop.push(fn);
+    };
     g.textAlign = 'center';
     g.textBaseline = 'middle';
 
     // mixer
     for (const k of L.mixer.knobs) {
       const v = mixer?.ch[k.ch][k.key] ?? 0.5;
-      drawKnob(g, k, v, { style: KNOB_STYLE[k.key] ?? 'dark', highlight: mark(`knob${k.ch}${k.key}`) });
+      draw(`knob${k.ch}${k.key}`, () => drawKnob(g, k, v, { style: KNOB_STYLE[k.key] ?? 'dark', highlight: mark(`knob${k.ch}${k.key}`) }));
     }
     drawMeter(g, L.mixer.meter, [levels?.ch[0], levels?.master, levels?.ch[1]].map((db) => meterSegments(db ?? -90, 12)));
     L.mixer.faders.forEach((f, ch) => {
       const v = mixer?.ch[ch].fader ?? 0.8;
-      drawCap(g, (f.x0 + f.x1) / 2, f.y1 - v * (f.y1 - f.y0), (f.x1 - f.x0) * 0.85, 26 * u, true, mark(`fader${ch}`));
+      draw(`fader${ch}`, () => drawCap(g, (f.x0 + f.x1) / 2, f.y1 - v * (f.y1 - f.y0), (f.x1 - f.x0) * 0.85, 26 * u, true, mark(`fader${ch}`)));
     });
-    drawKey(g, L.mixer.curve, mixer?.sharp ? 'SHARP' : 'SMOOTH', { on: mixer?.sharp, highlight: mark('curve') });
-    drawKey(g, L.mixer.reverse, 'REVERSE', { on: mixer?.reverse, highlight: mark('reverse') });
+    draw('curve', () => drawKey(g, L.mixer.curve, mixer?.sharp ? 'SHARP' : 'SMOOTH', { on: mixer?.sharp, highlight: mark('curve') }));
     const x = L.mixer.xfader;
-    drawCap(g, x.x0 + (mixer?.xfader ?? 0.5) * (x.x1 - x.x0), (x.y0 + x.y1) / 2, 18 * u, x.y1 - x.y0, false, mark('xfader'));
+    draw('xfader', () => drawCap(g, x.x0 + (mixer?.xfader ?? 0.5) * (x.x1 - x.x0), (x.y0 + x.y1) / 2, 18 * u, x.y1 - x.y0, false, mark('xfader')));
 
     // decks
     L.decks.forEach((d, i) => {
@@ -191,42 +201,82 @@ export class Stage {
         g.shadowBlur = 0;
       }
 
-      // touch zones (pointing finger): rim = drag/slow, centre = spin/speed up
-      g.lineWidth = touch?.brake ? 5 : 1.5;
-      g.strokeStyle = touch?.brake ? '#ff6b6b' : 'rgba(255,255,255,0.22)';
-      g.setLineDash(touch?.brake ? [] : [4, 6]);
-      g.beginPath();
-      g.arc(cx, cy, r * 0.7, 0, Math.PI * 2);
-      g.stroke();
-      g.lineWidth = touch?.spin ? 5 : 1.5;
-      g.strokeStyle = touch?.spin ? '#5ad1ff' : 'rgba(255,255,255,0.22)';
-      g.setLineDash(touch?.spin ? [] : [4, 6]);
-      g.beginPath();
-      g.arc(cx, cy, r * 0.45, 0, Math.PI * 2);
-      g.stroke();
-      g.setLineDash([]);
-      g.font = `600 ${11 * u}px ${FONT}`;
-      g.fillStyle = 'rgba(255,255,255,0.5)';
-      g.fillText('RIM: SLOW', cx, cy - r * 0.85);
-      g.fillText('SPIN: FASTER', cx, cy + r * 0.3);
-      const nudge = state?.nudge?.[i] ?? 0;
-      if (nudge) {
-        g.font = `700 ${14 * u}px ${FONT}`;
-        g.fillStyle = nudge < 0 ? '#ff6b6b' : '#5ad1ff';
-        g.fillText(`${nudge > 0 ? '+' : ''}${(nudge * 100).toFixed(1)}%`, cx, cy + r * 0.62);
-      }
+      // What touching this record does in the deck's current mode, and the pressure of a hand that is on it
+      const vinyl = modes[i] === 'vinyl';
+      g.font = `600 ${10.5 * u}px ${FONT}`;
+      g.fillStyle = 'rgba(255,255,255,0.45)';
+      g.textAlign = 'center';
+      g.fillText(vinyl ? 'VINYL · press to slow · press hard to hold' : 'BEND · press to slow · sweep clockwise to speed up', cx, cy - r * 0.8);
+      g.fillText('four fingers together, hand toward the camera', cx, cy - r * 0.8 + 14 * u);
+      // drawn after the hands, so the pressure stays readable on top of the hand and its shadow
+      if (touch?.contact) onTop.push(() => {
+        const p = touch.pressure;
+        const col = pressureColor({ pressure: p, nudge: state?.nudge?.[i] ?? 0, vinyl, locked: touch.locked });
+        g.strokeStyle = col;
+        g.lineWidth = 7 * u;
+        g.lineCap = 'round';
+        g.beginPath();
+        g.arc(cx, cy, r * 1.07, -Math.PI / 2, -Math.PI / 2 + Math.max(0.02, p) * Math.PI * 2);
+        g.stroke();
+        g.lineCap = 'butt';
+        if (touch.point) {
+          g.lineWidth = 3;
+          g.beginPath();
+          g.arc(touch.point.x, touch.point.y, 18 * u, 0, Math.PI * 2);
+          g.stroke();
+        }
+        if (!vinyl) {
+          // a clockwise arrow around the record: the direction that speeds it up (bright while that is what you are doing)
+          const speeding = (state?.nudge?.[i] ?? 0) > 0.004;
+          g.strokeStyle = speeding ? ACTIVE : 'rgba(255,255,255,0.55)';
+          g.fillStyle = g.strokeStyle;
+          g.lineWidth = 4 * u;
+          g.lineCap = 'round';
+          const a0 = -2.35;
+          const a1 = -1.2;
+          g.beginPath();
+          g.arc(cx, cy, r * 0.9, a0, a1);
+          g.stroke();
+          const tipX = cx + Math.cos(a1) * r * 0.9;
+          const tipY = cy + Math.sin(a1) * r * 0.9;
+          const dir = a1 + Math.PI / 2; // tangent, clockwise
+          g.beginPath();
+          g.moveTo(tipX + Math.cos(dir) * 12 * u, tipY + Math.sin(dir) * 12 * u);
+          g.lineTo(tipX + Math.cos(dir + 2.5) * 12 * u, tipY + Math.sin(dir + 2.5) * 12 * u);
+          g.lineTo(tipX + Math.cos(dir - 2.5) * 12 * u, tipY + Math.sin(dir - 2.5) * 12 * u);
+          g.closePath();
+          g.fill();
+          g.lineCap = 'butt';
+        }
+        g.font = `700 ${19 * u}px ${FONT}`;
+        g.fillStyle = col;
+        g.lineJoin = 'round';
+        g.lineWidth = 5 * u;
+        g.strokeStyle = 'rgba(0,0,0,0.75)'; // an outline keeps it readable over the hand
+        g.strokeText(`${Math.round(p * 100)}%`, cx, cy + r * 0.55);
+        g.fillText(`${Math.round(p * 100)}%`, cx, cy + r * 0.55);
+        g.font = `700 ${12 * u}px ${FONT}`;
+        const nudge = state?.nudge?.[i] ?? 0;
+        const detail = touch.locked ? 'HOLDING: turn your hand to scratch' : vinyl ? `DRAG ${Math.round(touch.drag * 100)}%` : `${nudge >= 0 ? '+' : ''}${(nudge * 100).toFixed(1)}%`;
+        g.lineWidth = 4 * u;
+        g.strokeText(detail, cx, cy + r * 0.55 + 20 * u);
+        g.fillText(detail, cx, cy + r * 0.55 + 20 * u);
+      });
 
       // tempo slider cap + amber readout
       const t = d.tempo;
       const pitch = state?.pitch[i] ?? 0;
       const mx = (t.x0 + t.x1) / 2;
-      drawCap(g, mx + (pitch / 0.08) * ((t.x1 - t.x0) / 2), (t.y0 + t.y1) / 2, 16 * u, 26 * u, false, mark(`tempo${i}`));
-      g.font = `700 ${15 * u}px "DejaVu Sans Mono", Menlo, Consolas, monospace`;
-      g.fillStyle = '#ffb347';
-      g.fillText(`${pitch >= 0 ? '+' : ''}${(pitch * 100).toFixed(1)}%`, mx, t.y1 + 27 * u);
+      draw(`tempo${i}`, () => drawCap(g, mx + (pitch / 0.08) * ((t.x1 - t.x0) / 2), (t.y0 + t.y1) / 2, 16 * u, 26 * u, false, mark(`tempo${i}`)));
+      draw(`tempo${i}`, () => {
+        g.font = `700 ${15 * u}px "DejaVu Sans Mono", Menlo, Consolas, monospace`;
+        g.fillStyle = '#ffb347';
+        g.fillText(`${pitch >= 0 ? '+' : ''}${(pitch * 100).toFixed(1)}%`, mx, t.y1 + 27 * u);
+      });
 
-      drawStartStop(g, d.play, { on: playing?.[i], pressed: state?.active.has(`play${i}`), highlight: mark(`play${i}`) });
-      drawEject(g, d.eject, { pressed: state?.active.has(`eject${i}`), highlight: mark(`eject${i}`) });
+      draw(`play${i}`, () => drawStartStop(g, d.play, { on: playing?.[i], pressed: state?.active.has(`play${i}`), highlight: mark(`play${i}`) }));
+      draw(`eject${i}`, () => drawEject(g, d.eject, { pressed: state?.active.has(`eject${i}`), highlight: mark(`eject${i}`) }));
+      draw(`mode${i}`, () => drawKey(g, d.mode, vinyl ? 'VINYL' : 'BEND', { on: vinyl, highlight: mark(`mode${i}`) }));
 
       // what is loaded in this deck
       const info = decks[i];
@@ -250,34 +300,49 @@ export class Stage {
       });
     }
 
+    // a ripple wherever a poke just clicked
+    const nowMs = performance.now();
+    this.ripples = this.ripples.filter((rp) => nowMs - rp.t < 550);
+    for (const rp of this.ripples) {
+      const k = (nowMs - rp.t) / 550;
+      g.strokeStyle = `rgba(76,255,138,${1 - k})`;
+      g.lineWidth = 4 * u * (1 - k) + 1;
+      g.beginPath();
+      g.arc(rp.x, rp.y, (10 + 46 * k) * u, 0, Math.PI * 2);
+      g.stroke();
+    }
+
     if (!state) return;
     g.font = `600 ${12 * u}px ${FONT}`;
 
-    // hand skeletons + pinch points
-    for (const hand of state.hands) {
+    // hands as silhouettes with a shadow that shows how high above the virtual surface they are, then the pinch points
+    this.handPainter ??= new HandPainter();
+    // a pointing hand over a deck is drawn lowered by the cursor's shift, so its fingertip is on the button it is aimed at
+    const drawn = state.hands.map((hand) => {
+      const dy = hand.pointing ? hand.track.p.y - hand.track.pRaw.y : 0;
+      return dy > 1 ? { ...hand, points: hand.points.map((q) => ({ x: q.x, y: q.y + dy })) } : hand;
+    });
+    this.handPainter.paint(g, drawn, { surfaceCm: state.surfaceCm, w, h });
+    for (const draw of onTop) draw();
+    if (this.hints && state.released) {
+      // why the last grab ended (shown for a few seconds): tells what to change when a control keeps slipping away
+      const text = `released ${state.released.name}: ${state.released.why}`;
+      g.font = `600 ${12 * u}px ${FONT}`;
+      const tw = g.measureText(text).width + 16 * u;
+      g.fillStyle = 'rgba(0,0,0,0.78)';
+      g.fillRect(w / 2 - tw / 2, 40 * u, tw, 22 * u);
+      g.fillStyle = '#ffb347';
+      g.textAlign = 'center';
+      g.fillText(text, w / 2, 40 * u + 11 * u);
+    }
+    for (const hand of drawn) {
       if (!hand.active) {
         // out of range: shown but ignored. Grey = too far, red = too close.
         const near = hand.zone === 'near';
-        g.strokeStyle = near ? 'rgba(255,70,70,0.9)' : 'rgba(160,160,160,0.55)';
-        g.lineWidth = 2;
-        g.beginPath();
-        for (const [a, b] of HAND_CONNECTIONS) {
-          g.moveTo(hand.points[a].x, hand.points[a].y);
-          g.lineTo(hand.points[b].x, hand.points[b].y);
-        }
-        g.stroke();
         g.fillStyle = near ? '#ff6b6b' : 'rgba(255,255,255,0.8)';
         g.fillText(`${near ? 'too close' : 'move closer'} · ${hand.cm.toFixed(0)} cm`, hand.points[0].x, hand.points[0].y + 18);
         continue;
       }
-      g.strokeStyle = 'rgba(80,200,255,0.9)';
-      g.lineWidth = 2;
-      g.beginPath();
-      for (const [a, b] of HAND_CONNECTIONS) {
-        g.moveTo(hand.points[a].x, hand.points[a].y);
-        g.lineTo(hand.points[b].x, hand.points[b].y);
-      }
-      g.stroke();
       if (this.hints) {
         // what this hand is doing, or why nothing happens
         g.font = `600 ${11 * u}px ${FONT}`;
@@ -292,6 +357,76 @@ export class Stage {
         g.fill();
         g.fillStyle = hand.status.startsWith('holding') ? ACTIVE : '#fff';
         g.fillText(label, tx, ty);
+      }
+      // a pointing finger. Over a deck the cursor is shifted down onto the button row (so the hand can stay high): the
+      // real fingertip is a small dot, joined by a dashed line to the cursor ring, which fills as the finger jabs toward
+      // the camera (at full it clicks). A soft band marks the button row the cursor is on.
+      if (hand.pointing) {
+        const cur = hand.track.p;
+        const shifted = (hand.cursorShift ?? 0) > 6;
+        const prog = hand.poke?.progress ?? 0;
+        if (shifted) {
+          const d = L.decks.find((dk) => cur.x >= dk.section.x0 && cur.x <= dk.section.x1);
+          if (d) {
+            g.fillStyle = 'rgba(255,211,76,0.13)';
+            g.fillRect(d.mode.x0 - 8 * u, d.play.y0 - 4 * u, d.eject.x1 - d.mode.x0 + 16 * u, d.play.y1 - d.play.y0 + 8 * u);
+          }
+        }
+        // a depth bar beside the cursor: where the fingertip is relative to the virtual surface (the line). Hover in front of
+        // it (above the line), go through it (below) to click.
+        if (hand.poke?.tipCm != null && state.surfaceCm) {
+          const S = state.surfaceCm;
+          const top = S + 6;
+          const bottom = S - 3;
+          const bx = cur.x + 38 * u;
+          const by = cur.y - 40 * u;
+          const bh = 80 * u;
+          const y = (cm) => by + (Math.min(top, Math.max(bottom, cm)) - top) / (bottom - top) * bh;
+          g.fillStyle = 'rgba(0,0,0,0.55)';
+          g.fillRect(bx - 8 * u, by - 4 * u, 22 * u, bh + 8 * u);
+          g.fillStyle = 'rgba(76,255,138,0.28)'; // beyond the surface: a click
+          g.fillRect(bx - 4 * u, y(S), 14 * u, by + bh - y(S));
+          g.strokeStyle = '#fff';
+          g.lineWidth = 2 * u;
+          g.beginPath();
+          g.moveTo(bx - 8 * u, y(S));
+          g.lineTo(bx + 14 * u, y(S));
+          g.stroke();
+          g.fillStyle = hand.poke.tipCm < S ? ACTIVE : '#ffd34c';
+          g.beginPath();
+          const ty = y(hand.poke.tipCm);
+          g.moveTo(bx + 14 * u, ty);
+          g.lineTo(bx + 26 * u, ty - 6 * u);
+          g.lineTo(bx + 26 * u, ty + 6 * u);
+          g.closePath();
+          g.fill();
+          g.font = `700 ${10 * u}px ${FONT}`;
+          g.fillStyle = '#fff';
+          g.textAlign = 'left';
+          g.fillText(`${S}`, bx + 17 * u, y(S) + 3 * u);
+          g.textAlign = 'center';
+        }
+        g.lineWidth = 3 * u;
+        g.strokeStyle = 'rgba(255,255,255,0.45)';
+        g.beginPath();
+        g.arc(cur.x, cur.y, 20 * u, 0, Math.PI * 2);
+        g.stroke();
+        if (prog > 0.02) {
+          g.strokeStyle = prog >= 1 ? ACTIVE : '#ffd34c';
+          g.lineWidth = 5 * u;
+          g.lineCap = 'round';
+          g.beginPath();
+          g.arc(cur.x, cur.y, 20 * u, -Math.PI / 2, -Math.PI / 2 + prog * Math.PI * 2);
+          g.stroke();
+          g.lineCap = 'butt';
+        }
+      }
+      // the four fingertips: green when they count as a flat hand (four fingers together and straight), amber if not
+      g.fillStyle = hand.flat ? ACTIVE : '#ffb347';
+      for (const k of [8, 12, 16, 20]) {
+        g.beginPath();
+        g.arc(hand.points[k].x, hand.points[k].y, 5 * u, 0, Math.PI * 2);
+        g.fill();
       }
       // one cursor per hand, at the smoothed aim point (the same point that picks the control):
       // hollow white ring = open, solid green dot = pinching

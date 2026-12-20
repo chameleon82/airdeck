@@ -30,12 +30,19 @@ test('portrait phones get a "turn to landscape" screen', () => {
   assert.match(css, /@media \(orientation: portrait\) and \(max-width: 900px\)\s*\{\s*#rotate\s*\{\s*display:\s*flex/);
 });
 
-test('on small screens the controls fold behind a menu button', () => {
+test('on every screen the controls fold behind the menu button', () => {
   assert.match(html, /id="menuBtn"/);
-  const small = css.slice(css.indexOf('@media (max-width: 900px), (max-height: 560px)'));
-  assert.match(small, /#menuBtn:not\(\[hidden\]\)\s*\{\s*display:\s*block/);
-  assert.match(small, /#controls\s*\{[^}]*display:\s*none/);
-  assert.match(small, /#controls\.open\s*\{\s*display:\s*flex/);
+  const base = css.slice(0, css.indexOf('@media'));
+  assert.match(base, /#menuBtn:not\(\[hidden\]\)\s*\{\s*display:\s*block/);
+  assert.match(base, /#controls\s*\{[^}]*display:\s*none/);
+  assert.match(base, /#controls\.open\s*\{\s*display:\s*flex/);
+});
+
+test('debug info can be switched off (and is remembered)', () => {
+  assert.match(html, /id="debug" type="checkbox"/);
+  const main = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  assert.match(main, /localStorage\.setItem\('debug'/);
+  assert.match(main, /hud\.textContent = debug\.checked \? full : warn/);
 });
 
 test('the hidden attribute still wins over display rules', () => {
@@ -58,11 +65,10 @@ test('phones start fullscreen/landscape from the Start tap and use a lighter cam
   assert.ok(create.indexOf('ctx.resume()') > create.indexOf('new AudioContext') && create.indexOf('ctx.resume()') < create.indexOf('await'), 'audio resumed synchronously in the tap');
 });
 
-test('file choosers announce themselves to the fullscreen keeper and ask it to restore afterwards', () => {
+test('the folder choosers announce themselves to the fullscreen keeper and ask it to restore afterwards', () => {
   const main = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
   assert.match(main, /willOpenDialog\(\)[\s\S]{0,120}showDirectoryPicker|fullscreen\.willOpenDialog\(\); \/\/ the chooser/);
-  assert.ok((main.match(/fullscreen\.restore\(\)/g) ?? []).length >= 3, 'restored after the folder chooser, the folder picker and the single-file choosers');
-  assert.match(main, /\$\(`file\$\{i\}`\)\.addEventListener\('click', \(\) => fullscreen\.willOpenDialog\(\)\)/);
+  assert.ok((main.match(/fullscreen\.restore\(\)/g) ?? []).length >= 2, 'restored after the folder chooser and the folder picker');
   assert.match(html, /id="fsBtn"/);
 });
 
@@ -74,4 +80,27 @@ test('there are no Threading or Quality settings: the detector is always in the 
   assert.doesNotMatch(main, /threadingSel|qualitySel|savedThreading/);
   const worker = fs.readFileSync(new URL('../src/hands-worker.js', import.meta.url), 'utf8');
   assert.doesNotMatch(worker, /threading\s*[=:]/);
+});
+
+test('every calibration step has a picture card in the panel', async () => {
+  const { STEPS } = await import('../src/calibration.js');
+  for (const step of STEPS) assert.match(html, new RegExp(`id="cpCard-${step}"`), step);
+});
+
+test('the page has a favicon: a real .ico with 16, 32 and 48 pixel images', () => {
+  assert.match(html, /<link rel="icon" href="favicon\.ico"/);
+  const ico = fs.readFileSync(new URL('../favicon.ico', import.meta.url));
+  assert.equal(ico.readUInt16LE(0), 0, 'reserved');
+  assert.equal(ico.readUInt16LE(2), 1, 'an icon file');
+  const count = ico.readUInt16LE(4);
+  const sizes = [];
+  for (let i = 0; i < count; i++) {
+    const e = 6 + i * 16;
+    sizes.push(ico[e]);
+    const len = ico.readUInt32LE(e + 8);
+    const off = ico.readUInt32LE(e + 12);
+    assert.equal(ico.subarray(off, off + 8).toString('latin1'), '\x89PNG\r\n\x1a\n', 'a PNG image');
+    assert.ok(off + len <= ico.length);
+  }
+  assert.deepEqual(sizes, [16, 32, 48]);
 });

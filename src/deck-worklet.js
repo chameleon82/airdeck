@@ -10,6 +10,7 @@ class DeckProcessor extends AudioWorkletProcessor {
     this.jogRate = 0;
     this.pitch = 0;
     this.nudge = 0;
+    this.drag = 0; // 0..1: a hand dragging the record (vinyl mode); 1 stops it
     this.playing = false;
     this.blocks = 0;
     this.port.onmessage = ({ data }) => {
@@ -22,6 +23,7 @@ class DeckProcessor extends AudioWorkletProcessor {
         this.jogRate = data.jogRate;
         this.pitch = data.pitch;
         this.nudge = data.nudge;
+        this.drag = data.drag ?? 0;
         this.playing = data.playing;
       }
     };
@@ -32,9 +34,9 @@ class DeckProcessor extends AudioWorkletProcessor {
     const n = out[0].length;
     if (!this.len) return true;
 
-    const target = this.grabbed ? this.jogRate : this.playing ? 1 + this.pitch + this.nudge : 0;
+    const target = this.grabbed ? this.jogRate : this.playing ? (1 + this.pitch + this.nudge) * (1 - this.drag) : 0;
     // fast follow while a hand holds the record, slow ramp (~150 ms) when it lets go
-    const k = this.grabbed ? 0.35 : this.nudge !== 0 ? 0.1 : 0.02;
+    const k = this.grabbed ? 0.35 : this.nudge !== 0 || this.drag !== 0 ? 0.1 : 0.02;
     const r0 = this.rate;
     const r1 = r0 + (target - r0) * k;
     this.rate = r1;

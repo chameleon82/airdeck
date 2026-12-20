@@ -114,6 +114,7 @@ export class MusicController {
         return { kind: 'eject', deck: i };
       }
       if (inside(decks[i].play)) return { kind: 'play', deck: i };
+      if (inside(decks[i].mode)) return { kind: 'mode', deck: i };
     }
     return null;
   }

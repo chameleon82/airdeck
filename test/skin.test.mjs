@@ -36,7 +36,6 @@ function drawAll(g) {
   for (const k of L.mixer.knobs) skin.drawKnob(g, k, 0.7, { style: 'silver', highlight: 'active' });
   for (const f of L.mixer.faders) skin.drawCap(g, (f.x0 + f.x1) / 2, (f.y0 + f.y1) / 2, 30, 26, true, 'hover');
   skin.drawKey(g, L.mixer.curve, 'SMOOTH', { on: true, highlight: 'active' });
-  skin.drawKey(g, L.mixer.reverse, 'REVERSE', { on: true, highlight: 'hover' });
   skin.drawMeter(g, L.mixer.meter, [12, 12, 12]);
   for (const d of L.decks) skin.drawStartStop(g, d.play, { on: true, pressed: true, highlight: 'active' });
 }

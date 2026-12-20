@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { GestureMapper, analyzeHand, buildControls, rowAt, controlName, layout, NOMINAL_OMEGA, PITCH_RANGE, calibratePinch, DEFAULT_MIN_REACH, DEFAULT_MAX_REACH, DEFAULT_REF_REACH, NEAR_CM, FAR_CM, REF_CM, DEFAULT_MARGIN, BRAKE_MAX, SPIN_MAX } from '../src/gestures.js';
+import { GestureMapper, analyzeHand, buildControls, rowAt, controlName, layout, NOMINAL_OMEGA, PITCH_RANGE, calibratePinch, DEFAULT_MIN_REACH, DEFAULT_MAX_REACH, DEFAULT_REF_REACH, NEAR_CM, FAR_CM, REF_CM, DEFAULT_MARGIN, DEFAULT_FLAT_ON, APPROACH_CM, NUDGE_MAX, LOCK_ON, TOUCH_DEPTH_CM, TEMPO_FAR_GAIN, tempoGain, fingerShape } from '../src/gestures.js';
 
 const W = 1280;
 const H = 720;
@@ -24,47 +24,19 @@ function hand(px, py, { pinched = true } = {}) {
 }
 const at = (p, opts) => hand(p.x, p.y, opts);
 
-function spin(m, deck, degPerFrame, frames, t0 = 0) {
-  const { cx, cy, r } = deck.platter;
-  let s;
-  for (let i = 0; i < frames; i++) {
-    const a = (degPerFrame * i * Math.PI) / 180;
-    s = m.update([hand(cx + r * 0.7 * Math.cos(a), cy + r * 0.7 * Math.sin(a))], t0 + i / FPS, view);
-  }
-  return s;
-}
-
-test('pinch inside a platter grabs that deck and stops the record', () => {
-  const m = new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1 });
+test('a two-finger pinch on a record grabs nothing (records take a flat hand now)', () => {
+  const m = fresh();
   const s = m.update([hand(B.platter.cx + 50, B.platter.cy)], 0, view);
-  assert.deepEqual(s.grabbed, [false, true]);
-  assert.equal(s.jogRate[1], 0);
+  assert.deepEqual(s.grabbed, [false, false]);
+  assert.equal(s.active.size, 0);
+  assert.deepEqual(s.nudge, [0, 0]);
+  assert.deepEqual(s.drag, [0, 0]);
 });
 
 test('open hand, or pinch on empty space, grabs nothing', () => {
   const m = new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1 });
   assert.deepEqual(m.update([hand(A.platter.cx, A.platter.cy, { pinched: false })], 0, view).grabbed, [false, false]);
   assert.deepEqual(m.update([hand(5, H - 5)], 1, view).grabbed, [false, false]);
-});
-
-test('clockwise rotation at nominal speed gives rate ~ +1', () => {
-  const m = new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1 });
-  const s = spin(m, A, ((NOMINAL_OMEGA / FPS) * 180) / Math.PI, 90);
-  assert.ok(Math.abs(s.jogRate[0] - 1) < 0.15, `rate ${s.jogRate[0]}`);
-});
-
-test('counter-clockwise rotation gives negative rate', () => {
-  const s = spin(new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1 }), A, -6, 60);
-  assert.ok(s.jogRate[0] < -0.5, `rate ${s.jogRate[0]}`);
-});
-
-test('releasing the pinch frees the record after the grace period', () => {
-  const m = new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1 });
-  spin(m, A, 6, 20);
-  assert.equal(m.update([], 1.0, view).grabbed[0], true); // short dropout tolerated
-  const s = m.update([], 1.5, view);
-  assert.equal(s.grabbed[0], false);
-  assert.equal(s.jogRate[0], 0);
 });
 
 // Pinch with a given thumb-index gap as a fraction of palm length (palm = 0.15 * H pixels).
@@ -78,43 +50,43 @@ function gapHand(px, py, ratio) {
 
 test('hysteresis: a slightly relaxed pinch keeps the grab, opening further lets go at once', () => {
   const m = new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1 });
-  const p = { x: A.platter.cx + 50, y: A.platter.cy };
-  assert.equal(m.update([gapHand(p.x, p.y, 0.1)], 0, view).grabbed[0], true);
-  assert.equal(m.update([gapHand(p.x, p.y, 0.35)], 1 / 30, view).grabbed[0], true); // between on (0.27) and off (0.39)
-  assert.equal(m.update([gapHand(p.x, p.y, 0.9)], 2 / 30, view).grabbed[0], false); // clearly open: released at once
+  const p = mid(L.mixer.xfader);
+  assert.equal(m.update([gapHand(p.x, p.y, 0.1)], 0, view).active.has('xfader'), true);
+  assert.equal(m.update([gapHand(p.x, p.y, 0.35)], 1 / 30, view).active.has('xfader'), true); // between on (0.27) and off (0.39)
+  assert.equal(m.update([gapHand(p.x, p.y, 0.9)], 2 / 30, view).active.has('xfader'), false); // clearly open: released at once
 });
 
 test('a briefly ambiguous pinch does not drop a grab, but a few frames of it do', () => {
   const m = new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1 });
-  const p = { x: A.platter.cx + 50, y: A.platter.cy };
+  const p = mid(L.mixer.xfader);
   m.update([gapHand(p.x, p.y, 0.1)], 0, view);
-  assert.equal(m.update([gapHand(p.x, p.y, 0.5)], 1 / 30, view).grabbed[0], true); // 1 frame past the release threshold
-  assert.equal(m.update([gapHand(p.x, p.y, 0.5)], 2 / 30, view).grabbed[0], true); // 2
-  assert.equal(m.update([gapHand(p.x, p.y, 0.1)], 3 / 30, view).grabbed[0], true); // pinch is back: the counter resets
-  assert.equal(m.update([gapHand(p.x, p.y, 0.5)], 4 / 30, view).grabbed[0], true);
-  assert.equal(m.update([gapHand(p.x, p.y, 0.5)], 5 / 30, view).grabbed[0], true);
-  assert.equal(m.update([gapHand(p.x, p.y, 0.5)], 6 / 30, view).grabbed[0], false); // 3 in a row: let go
+  assert.equal(m.update([gapHand(p.x, p.y, 0.5)], 1 / 30, view).active.has('xfader'), true); // 1 frame past the release threshold
+  assert.equal(m.update([gapHand(p.x, p.y, 0.5)], 2 / 30, view).active.has('xfader'), true); // 2
+  assert.equal(m.update([gapHand(p.x, p.y, 0.1)], 3 / 30, view).active.has('xfader'), true); // pinch is back: the counter resets
+  assert.equal(m.update([gapHand(p.x, p.y, 0.5)], 4 / 30, view).active.has('xfader'), true);
+  assert.equal(m.update([gapHand(p.x, p.y, 0.5)], 5 / 30, view).active.has('xfader'), true);
+  assert.equal(m.update([gapHand(p.x, p.y, 0.5)], 6 / 30, view).active.has('xfader'), false); // 3 in a row: let go
 });
 
 test('fingers that are only moderately apart do not start a grab', () => {
   for (const ratio of [0.33, 0.45, 0.8]) {
-    const s = new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1 }).update([gapHand(A.platter.cx + 50, A.platter.cy, ratio)], 0, view);
-    assert.equal(s.grabbed[0], false, `ratio ${ratio}`);
+    const s = new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1 }).update([gapHand(mid(L.mixer.xfader).x, mid(L.mixer.xfader).y, ratio)], 0, view);
+    assert.equal(s.active.has('xfader'), false, `ratio ${ratio}`);
   }
-  assert.equal(new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1 }).update([gapHand(A.platter.cx + 50, A.platter.cy, 0.15)], 0, view).grabbed[0], true);
+  assert.equal(new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1 }).update([gapHand(mid(L.mixer.xfader).x, mid(L.mixer.xfader).y, 0.15)], 0, view).active.has('xfader'), true);
 });
 
 test('a pinch must hold for two frames before it grabs (default), and one open frame ends it', () => {
   const m = new GestureMapper({ refReach: 0.15, margin: 0 });
-  const p = { x: A.platter.cx + 50, y: A.platter.cy };
-  assert.equal(m.update([hand(p.x, p.y)], 0, view).grabbed[0], false); // first frame: not yet
-  assert.equal(m.update([hand(p.x, p.y)], 1 / 30, view).grabbed[0], true);
-  assert.equal(m.update([gapHand(p.x, p.y, 0.9)], 2 / 30, view).grabbed[0], false); // single open frame releases
+  const p = mid(L.mixer.xfader);
+  assert.equal(m.update([hand(p.x, p.y)], 0, view).active.has('xfader'), false); // first frame: not yet
+  assert.equal(m.update([hand(p.x, p.y)], 1 / 30, view).active.has('xfader'), true);
+  assert.equal(m.update([gapHand(p.x, p.y, 0.9)], 2 / 30, view).active.has('xfader'), false); // single open frame releases
   // a lone one-frame glitch never grabs
   const g = new GestureMapper({ refReach: 0.15, margin: 0 });
   g.update([gapHand(p.x, p.y, 0.9)], 0, view);
   g.update([hand(p.x, p.y)], 1 / 30, view);
-  assert.equal(g.update([gapHand(p.x, p.y, 0.9)], 2 / 30, view).grabbed[0], false);
+  assert.equal(g.update([gapHand(p.x, p.y, 0.9)], 2 / 30, view).active.has('xfader'), false);
 });
 
 // MediaPipe world landmarks (metres): wrist at the origin, palm 9.5 cm long, thumb and index tips `gapCm` apart.
@@ -127,37 +99,24 @@ function worldHand(gapCm) {
 }
 
 test('pinch uses the 3D world landmarks when available: depth gap is not a pinch, a real touch is', () => {
-  const p = { x: A.platter.cx + 50, y: A.platter.cy };
+  const p = mid(L.mixer.xfader);
   const touching = hand(p.x, p.y); // image-space tips overlap either way
   const apart = new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1 }).update([touching], 0, view, [worldHand(5)]); // 5 cm apart in space
-  assert.equal(apart.grabbed[0], false);
+  assert.equal(apart.active.has('xfader'), false);
   assert.ok(apart.hands[0].pinchRatio > 0.4, `${apart.hands[0].pinchRatio}`);
   const close = new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1 }).update([touching], 0, view, [worldHand(1)]);
-  assert.equal(close.grabbed[0], true);
+  assert.equal(close.active.has('xfader'), true);
   // the reverse: tips far apart in the image but touching in 3D still counts
   const wide = new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1 }).update([gapHand(p.x, p.y, 0.9)], 0, view, [worldHand(1)]);
-  assert.equal(wide.grabbed[0], true);
+  assert.equal(wide.active.has('xfader'), true);
 });
 
 test('the pinch threshold is adjustable', () => {
-  const p = { x: A.platter.cx + 50, y: A.platter.cy };
+  const p = mid(L.mixer.xfader);
   const loose = new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1, pinchOn: 0.35 });
-  assert.equal(loose.update([gapHand(p.x, p.y, 0.3)], 0, view).grabbed[0], true);
+  assert.equal(loose.update([gapHand(p.x, p.y, 0.3)], 0, view).active.has('xfader'), true);
   const strict = new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1, pinchOn: 0.12 });
-  assert.equal(strict.update([gapHand(p.x, p.y, 0.15)], 0, view).grabbed[0], false);
-});
-
-test('both decks can be scratched at once with two hands', () => {
-  const m = new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1 });
-  let s;
-  for (let i = 0; i < 20; i++) {
-    const a = (6 * i * Math.PI) / 180;
-    const pa = { x: A.platter.cx + 60 * Math.cos(a), y: A.platter.cy + 60 * Math.sin(a) };
-    const pb = { x: B.platter.cx + 60 * Math.cos(-a), y: B.platter.cy + 60 * Math.sin(-a) };
-    s = m.update([at(pa), at(pb)], i / FPS, view);
-  }
-  assert.deepEqual(s.grabbed, [true, true]);
-  assert.ok(s.jogRate[0] > 0.3 && s.jogRate[1] < -0.3, `${s.jogRate}`);
+  assert.equal(strict.update([gapHand(p.x, p.y, 0.15)], 0, view).active.has('xfader'), false);
 });
 
 // Grab a slider cap where it sits, then drag the pinch point to (tx, ty) over 20 frames and hold 10 more.
@@ -188,6 +147,41 @@ test('a pinch far from the tempo cap moves it only part of the way (no big jump)
   assert.ok(s.pitch[0] > 0 && s.pitch[0] < PITCH_RANGE * 0.9, `${s.pitch[0]}`);
 });
 
+test('tempo follows the hand one-to-one at the surface and closer', () => {
+  const len = A.tempo.x1 - A.tempo.x0;
+  const c = mid(A.tempo);
+  const drag = (px, cm = 30) => {
+    const m = fresh();
+    m.update([sizedHand(c.x, c.y, reachAt(cm))], 0, view);
+    let s;
+    for (let i = 1; i <= 12; i++) s = m.update([sizedHand(c.x + (px * i) / 12, c.y, reachAt(cm))], i / FPS, view);
+    for (let i = 13; i <= 18; i++) s = m.update([sizedHand(c.x + px, c.y, reachAt(cm))], i / FPS, view);
+    return s.pitch[0];
+  };
+  const per = (PITCH_RANGE * 2) / len;
+  assert.ok(Math.abs(drag(100) - 100 * per) <= 0.0005, `${drag(100)} vs ${100 * per}`);
+  assert.ok(Math.abs(drag(100, 27) - 100 * per) <= 0.0005, 'closer than the surface: still one-to-one');
+});
+
+test('the farther the hand is from the camera the finer the tempo (the same movement counts for less)', () => {
+  const c = mid(A.tempo);
+  const drag = (cm) => {
+    const m = fresh();
+    m.update([sizedHand(c.x, c.y, reachAt(cm))], 0, view);
+    let s;
+    for (let i = 1; i <= 12; i++) s = m.update([sizedHand(c.x + (80 * i) / 12, c.y, reachAt(cm))], i / FPS, view);
+    for (let i = 13; i <= 18; i++) s = m.update([sizedHand(c.x + 80, c.y, reachAt(cm))], i / FPS, view);
+    return s.pitch[0];
+  };
+  const [near, mid1, far] = [drag(30), drag(34), drag(38)];
+  assert.ok(near > mid1 * 1.5 && mid1 > far * 1.5, `${near} > ${mid1} > ${far}`);
+  assert.ok(far > 0 && far < near * 0.2, `far hand counts ~10%: ${far} vs ${near}`);
+  assert.equal(tempoGain(30, 30), 1);
+  assert.equal(tempoGain(25, 30), 1, 'closer than the surface is not coarser still');
+  assert.ok(Math.abs(tempoGain(38, 30) - TEMPO_FAR_GAIN) < 1e-9);
+  assert.ok(tempoGain(34, 30) < 1 && tempoGain(34, 30) > TEMPO_FAR_GAIN);
+});
+
 test('tempo sliders sit above their platters and stay on the right side of the screen', () => {
   for (const l of [layout(1280, 720), layout(640, 480), layout(1920, 1080)]) {
     for (const d of l.decks) {
@@ -199,15 +193,14 @@ test('tempo sliders sit above their platters and stay on the right side of the s
   }
 });
 
-test('START/STOP is a one-shot press, not retriggered while held; there is no cue', () => {
-  const m = new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1 });
+test('START/STOP is a one-shot press (a poke), not retriggered, and there is no cue', () => {
   const p = mid(B.play);
-  assert.deepEqual(m.update([at(p)], 0, view).presses.play, [false, true]);
-  assert.deepEqual(m.update([at(p)], 1 / 30, view).presses.play, [false, false]);
+  const presses = jab(fresh(), p.x, p.y).flatMap((s) => s.presses.play);
+  assert.equal(presses.filter(Boolean).length, 1);
+  assert.deepEqual(presses.find(Boolean) && jab(fresh(), p.x, p.y).find((s) => s.presses.play.some(Boolean)).presses.play, [false, true]);
   assert.equal(A.cue, undefined);
-  assert.equal('cue' in m.update([], 3, view).presses, false);
+  assert.equal('cue' in fresh().update([], 3, view).presses, false);
 });
-
 test('crossfader and channel faders follow the hand relative to the grab', () => {
   const x = L.mixer.xfader;
   const len = x.x1 - x.x0;
@@ -291,7 +284,7 @@ test('every channel has TRIM, HI, MID, LOW and COLOR knobs, and there is no mast
   assert.ok(!L.mixer.knobs.some((k) => k.key === 'master' || k.ch < 0));
 });
 
-test('curve and reverse toggle once per pinch', () => {
+test('the curve key toggles once per pinch', () => {
   const m = new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1 });
   const c = mid(L.mixer.curve);
   m.update([at(c)], 0, view);
@@ -299,9 +292,6 @@ test('curve and reverse toggle once per pinch', () => {
   m.update([], 1, view);
   m.update([], 1.5, view); // past the dropout grace: really released
   assert.equal(m.update([at(c)], 2, view).mixer.sharp, false);
-  m.update([], 2.5, view);
-  m.update([], 2.8, view);
-  assert.equal(m.update([at(mid(L.mixer.reverse))], 3, view).mixer.reverse, true);
 });
 
 test('layout fits a 16:9 view without overlaps', () => {
@@ -317,8 +307,9 @@ test('layout fits a 16:9 view without overlaps', () => {
 });
 
 test('one hand cannot hold two controls', () => {
-  const m = new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1 });
-  const s = m.update([hand(A.platter.cx, A.platter.cy)], 0, view);
+  const m = fresh();
+  const k = knobAt(0, 'lo');
+  const s = m.update([hand(k.cx, k.cy)], 0, view);
   assert.equal(s.active.size, 1);
 });
 
@@ -331,6 +322,7 @@ function openHand(px, py) {
   lm[9] = { x: nx, y: ny + 0.15, z: 0 };
   lm[8] = { x: nx, y: ny - 0.04, z: 0 };
   lm[4] = { x: nx, y: ny + 0.12, z: 0 };
+  for (const k of [12, 16, 20]) lm[k] = { x: nx, y: ny - 0.04, z: 0 }; // all four fingers extended: an open hand, not a pointer
   return lm;
 }
 
@@ -341,7 +333,7 @@ test('where hit areas overlap the nearest control wins, regardless of list order
   const pick = (x, order) => {
     const m = new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1 });
     m.update([], 0, view); // initialises the control list
-    m._controls = order.map((c) => circle(c, c === 'a' ? 300 : 340));
+    m._controls = order.map((c) => ({ ...circle(c, c === 'a' ? 300 : 340), by: ['pinch'] }));
     return [...m.update([hand(x, 300)], 1, view).active];
   };
   assert.deepEqual(pick(310, ['a', 'b']), ['a']);
@@ -481,102 +473,6 @@ test('near limit has hysteresis and is adjustable', () => {
   assert.equal(roomy.update([sizedHand(k.cx, k.cy, 0.6)], 0, view).hands[0].zone, 'ok');
 });
 
-// Open hand with only the index finger out, fingertip at view pixel (px, py). Palm is 0.15*H long.
-function pointingHand(px, py) {
-  const n = (x, y) => ({ x: 1 - x / W, y: y / H, z: 0 });
-  const wrist = { x: px, y: py + 0.3 * H };
-  const lm = Array.from({ length: 21 }, () => n(wrist.x, wrist.y));
-  const along = (f, dx = 0) => n(px + dx, wrist.y - (wrist.y - py) * f);
-  lm[0] = n(wrist.x, wrist.y);
-  lm[9] = n(px + 8, wrist.y - 0.15 * H);
-  lm[5] = n(px - 8, wrist.y - 0.15 * H);
-  lm[13] = n(px + 16, wrist.y - 0.14 * H);
-  lm[17] = n(px + 24, wrist.y - 0.12 * H);
-  lm[6] = along(0.6);
-  lm[8] = along(1); // index extended: tip is farther from the wrist than its PIP
-  for (const [tip, pip] of [[12, 10], [16, 14], [20, 18]]) {
-    lm[pip] = along(0.6, 14);
-    lm[tip] = along(0.3, 14); // curled: tip closer to the wrist than its PIP
-  }
-  lm[4] = along(0.35, -30); // thumb tucked, far from the index tip
-  return lm;
-}
-
-const platterOf = (deck) => deck.platter;
-const pointAt = (m, deck, rho, angle, t) => {
-  const { cx, cy, r } = platterOf(deck);
-  return m.update([pointingHand(cx + Math.cos(angle) * r * rho, cy + Math.sin(angle) * r * rho)], t, view);
-};
-
-test('a pointing hand is recognised as pointing; a pinch and an open hand are not', () => {
-  assert.equal(new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1 }).update([pointingHand(300, 300)], 0, view).hands[0].pointing, true);
-  assert.equal(new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1 }).update([hand(300, 300)], 0, view).hands[0].pointing, false);
-  assert.equal(new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1 }).update([openHand(300, 300)], 0, view).hands[0].pointing, false);
-});
-
-test('pointing at the rim brakes the record, more towards the edge; lifting lets go', () => {
-  const at_ = (rho) => {
-    const m = new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1 });
-    let s;
-    for (let i = 0; i < 4; i++) s = pointAt(m, A, rho, 0.3, i / FPS);
-    return s;
-  };
-  assert.equal(at_(0.6).nudge[0], 0); // inside the rim band
-  const light = at_(0.8).nudge[0];
-  const heavy = at_(1.0).nudge[0];
-  assert.ok(light < 0 && heavy < light, `${light} ${heavy}`);
-  assert.ok(Math.abs(heavy + BRAKE_MAX) < 1e-9);
-  assert.equal(at_(1.0).nudge[1], 0); // the other deck is untouched
-  const m = new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1 });
-  pointAt(m, A, 1.0, 0, 0);
-  assert.equal(m.update([], 0.05, view).nudge[0], 0);
-});
-
-test('circling a pointing finger near the centre speeds up (cw) or slows (acw), capped', () => {
-  const circle = (degPerFrame, frames = 40) => {
-    const m = new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1 });
-    let s;
-    for (let i = 0; i < frames; i++) s = pointAt(m, A, 0.3, (degPerFrame * i * Math.PI) / 180, i / FPS);
-    return s;
-  };
-  const cw = circle(12).nudge[0];
-  const acw = circle(-12).nudge[0];
-  assert.ok(cw > 0.01 && acw < -0.01, `${cw} ${acw}`);
-  assert.ok(circle(60).nudge[0] <= SPIN_MAX + 1e-9);
-  assert.equal(circle(0).nudge[0], 0); // holding still on the label does nothing
-  assert.equal(circle(1).nudge[0], 0); // tiny drift stays inside the dead band
-});
-
-test('touching does not happen with a pinch or with an out-of-range hand', () => {
-  const m = new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1 });
-  const { cx, cy, r } = A.platter;
-  const s = m.update([hand(cx + r * 0.95, cy)], 0, view); // a pinch on the rim grabs (scratch) instead
-  assert.equal(s.nudge[0], 0);
-  assert.equal(s.grabbed[0], true);
-  const far = new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1 });
-  const small = pointingHand(cx + r * 0.95, cy);
-  const sc = 0.3; // shrink the hand around its fingertip so it reads as far away
-  const tip = small[8];
-  const shrunk = small.map((p) => ({ ...p, x: tip.x + (p.x - tip.x) * sc, y: tip.y + (p.y - tip.y) * sc }));
-  const sf = far.update([shrunk], 0, view);
-  assert.equal(sf.hands[0].active, false);
-  assert.equal(sf.nudge[0], 0);
-});
-
-test('rim drag and spin on the same deck combine; decks are independent', () => {
-  const m = new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1 });
-  let s;
-  for (let i = 0; i < 40; i++) {
-    const rim = pointingHand(B.platter.cx + B.platter.r * 0.95, B.platter.cy);
-    const spin = pointingHand(
-      A.platter.cx + A.platter.r * 0.3 * Math.cos(i * 0.2),
-      A.platter.cy + A.platter.r * 0.3 * Math.sin(i * 0.2),
-    );
-    s = m.update([spin, rim], i / FPS, view);
-  }
-  assert.ok(s.nudge[0] > 0 && s.nudge[1] < 0, `${s.nudge}`);
-});
-
 // Normalized (un-mirrored) camera coordinates for a given view pixel, for a mapper with this margin.
 const camFor = (px, py, margin) => {
   const crop = 1 - 2 * margin;
@@ -609,16 +505,15 @@ test('a hand outside the cropped area is tracked beyond the screen edge, not cla
 
 test('controls at the screen corner are reachable with the hand well inside the camera frame', () => {
   const m = 0.12;
-  const play = mid(B.play); // deck B START/STOP, near the bottom-right of the screen
-  const cam = camFor(play.x, play.y, m);
+  const tempo = mid(B.tempo); // deck B's tempo slider, in the top-right corner of the screen
+  const cam = camFor(tempo.x, tempo.y, m);
   const s = new GestureMapper({ refReach: 0.15, margin: m, confirmFrames: 1 }).update([handAtCamera(cam)], 0, view);
-  assert.deepEqual(s.presses.play, [false, true]);
-  assert.ok(cam.x > m && cam.y < 1 - m + 0.2);
+  assert.ok(s.active.has('tempo1'));
+  assert.ok(cam.x > m && cam.x < 1 - m && cam.y > m, 'and the hand is inside the camera frame');
   // a margin-less mapper reads the same camera point somewhere else entirely
   const off = new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1 }).update([handAtCamera(cam)], 0, view);
-  assert.deepEqual(off.presses.play, [false, false]);
+  assert.equal(off.active.has('tempo1'), false);
 });
-
 test('reach (distance proxy) does not depend on the crop', () => {
   const lm = handAtCamera({ x: 0.5, y: 0.4 });
   const a = analyzeHand(lm, W, H, 0).reach;
@@ -676,7 +571,7 @@ test('a held grab tolerates the hand drifting a little outside the reach limits'
   const m = new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1 });
   m.update([sizedHand(k.cx, k.cy, 0.15)], 0, view);
   let s;
-  for (let i = 1; i <= 30; i++) s = m.update([sizedHand(k.cx, k.cy, DEFAULT_MIN_REACH * 0.8)], i / FPS, view); // "too far" but not by much
+  for (let i = 1; i <= 30; i++) s = m.update([sizedHand(k.cx, k.cy, m.minReach * 0.8)], i / FPS, view); // "too far" but not by much
   assert.equal(s.hands[0].active, false);
   assert.ok(s.active.has('knob0hi'), 'the held knob is kept');
 });
@@ -745,9 +640,9 @@ test('a calibrated threshold is used for grabbing', () => {
   const closed = Array(30).fill(0.3); // this user\'s firm pinch reads high
   const open = Array(30).fill(0.9);
   const { on } = calibratePinch(closed, open);
-  const p = { x: A.platter.cx + 50, y: A.platter.cy };
-  assert.equal(new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1 }).update([gapHand(p.x, p.y, 0.3)], 0, view).grabbed[0], false); // default threshold misses it
-  assert.equal(new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1, pinchOn: on }).update([gapHand(p.x, p.y, 0.3)], 0, view).grabbed[0], true);
+  const p = mid(L.mixer.xfader);
+  assert.equal(new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1 }).update([gapHand(p.x, p.y, 0.3)], 0, view).active.has('xfader'), false); // default threshold misses it
+  assert.equal(new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1, pinchOn: on }).update([gapHand(p.x, p.y, 0.3)], 0, view).active.has('xfader'), true);
 });
 
 test('a pinch slightly off a knob still grabs it (generous hit area)', () => {
@@ -808,8 +703,8 @@ test('letting go of the tempo slider does not move it, however the fingers open'
   const m = fresh();
   m.update([hand(c.x, c.y)], 0, view);
   let s;
-  for (let i = 1; i <= 15; i++) s = m.update([hand(c.x + len * 0.2 * (i / 15), c.y)], i / FPS, view);
-  for (let i = 16; i <= 30; i++) s = m.update([hand(c.x + len * 0.2, c.y)], i / FPS, view); // hand rests, smoothing settles
+  for (let i = 1; i <= 8; i++) s = m.update([hand(c.x + len * 0.2 * (i / 8), c.y)], i / FPS, view);
+  for (let i = 9; i <= 30; i++) s = m.update([hand(c.x + len * 0.2, c.y)], i / FPS, view); // hand rests, smoothing settles
   const held = s.pitch[0];
   assert.ok(held > 0.02, `dragged: ${held}`);
   // the thumb swings away over a few frames, palm still: the pinch point shifts by up to ~100 px
@@ -831,19 +726,19 @@ test('a tempo slider follows the palm, not the thumb-index midpoint', () => {
 });
 
 test('relaxing the pinch a little (not opening wide) lets go after a short while', () => {
-  const p = { x: A.platter.cx + 50, y: A.platter.cy };
+  const p = mid(L.mixer.xfader);
   const m = fresh();
   m.update([gapHand(p.x, p.y, 0.1)], 0, view);
   let s;
   for (let i = 1; i <= 6; i++) s = m.update([gapHand(p.x, p.y, 0.33)], i / FPS, view); // loosened, still under the release threshold
-  assert.equal(s.grabbed[0], true, 'not yet');
+  assert.equal(s.active.has('xfader'), true, 'not yet');
   for (let i = 7; i <= 12; i++) s = m.update([gapHand(p.x, p.y, 0.33)], i / FPS, view);
-  assert.equal(s.grabbed[0], false, 'released after ~8 loose frames');
+  assert.equal(s.active.has('xfader'), false, 'released after ~8 loose frames');
   // a firm pinch with one loose blip never releases
   const k = fresh();
   k.update([gapHand(p.x, p.y, 0.1)], 0, view);
   for (let i = 1; i <= 30; i++) s = k.update([gapHand(p.x, p.y, i % 5 === 0 ? 0.33 : 0.12)], i / FPS, view);
-  assert.equal(s.grabbed[0], true);
+  assert.equal(s.active.has('xfader'), true);
 });
 
 test('a control stops following the hand as soon as the pinch loosens (no drag while letting go)', () => {
@@ -956,7 +851,7 @@ test('the mixer is symmetric about its centre line', () => {
       close(a.cy, b.cy, `${key} rows`);
     }
     close(mirror(l.mixer.faders[0].x0), l.mixer.faders[1].x1, 'faders');
-    for (const [name, r] of [['meter', l.mixer.meter], ['crossfader', l.mixer.xfader], ['curve key', l.mixer.curve], ['reverse key', l.mixer.reverse]]) {
+    for (const [name, r] of [['meter', l.mixer.meter], ['crossfader', l.mixer.xfader], ['curve key', l.mixer.curve]]) {
       close((r.x0 + r.x1) / 2, mx, `${name} centred`);
     }
     close(l.decks[0].platter.cx + l.decks[1].platter.cx, w, 'records mirrored about the screen centre');
@@ -993,13 +888,14 @@ test('each deck has an EJECT key beside START/STOP, inside its section and clear
   }
 });
 
-test('pinching EJECT is a one-shot press for that deck', () => {
-  const m = fresh();
-  const p = mid(L.decks[1].eject);
-  assert.deepEqual(m.update([at(p)], 0, view).presses.eject, [false, true]);
-  assert.deepEqual(m.update([at(p)], 1 / 30, view).presses.eject, [false, false], 'not repeated while held');
+test('EJECT, START/STOP and the mode key are not pinchable: a pinch on them does nothing', () => {
+  for (const rect of [A.eject, B.play, A.mode]) {
+    const c = mid(rect);
+    const s = fresh().update([hand(c.x, c.y)], 0, view);
+    assert.equal(s.active.size, 0);
+    assert.deepEqual([s.presses.eject, s.presses.play, s.presses.mode], [[false, false], [false, false], [false, false]]);
+  }
 });
-
 test('with the browser closed the track list does not exist, and EJECT does nothing while it is open', () => {
   const closed = fresh();
   assert.deepEqual(closed.update([at({ x: listX, y: rowY(2) })], 0, view).ui.picks, []);
@@ -1017,6 +913,7 @@ test('while the browser is open only it reacts: knobs, faders and records are in
   const platter = m.update([hand(L.decks[0].platter.cx, L.decks[0].platter.cy)], 2, view);
   assert.deepEqual(platter.grabbed, [false, false]);
   assert.deepEqual(platter.nudge, [0, 0]);
+  assert.deepEqual(platter.drag, [0, 0]);
 });
 
 test('opening the browser lets go of whatever was held, and closing restores normal control', () => {
@@ -1165,4 +1062,985 @@ test('each deck has a display strip along the bottom of its section, clear of ST
       assert.ok(r.x1 - r.x0 > (d.section.x1 - d.section.x0) * 0.8, 'wide enough for a track name');
     });
   }
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Records: a flat hand (four fingers together) pushed toward the camera. Pressure comes from depth, and what it does
+// depends on the deck's mode: 'vinyl' (slow, then hold and scratch) or 'bend' (friction nudges the speed).
+
+// Apparent hand size (fraction of the view height) for a given pressure with the test mappers' reference 0.15:
+// pressure 0 is the surface (35 cm), pressure 1 is TOUCH_DEPTH_CM closer.
+const reachFor = (p) => (0.15 * REF_CM) / (REF_CM - TOUCH_DEPTH_CM * p);
+
+// A flat hand: four fingers extended and together, the middle of the fingertips (the "pad") at view pixel (px, py).
+// `spread` widens the fingers (1 = together), `fist` curls them. The wrist-to-knuckle length gives the apparent size.
+function flatHand(px, py, { reach = 0.15, spread = 1, fist = false } = {}) {
+  const n = (x, y) => ({ x: 1 - x / W, y: y / H, z: 0 });
+  const s = 0.04 * H * (reach / 0.15); // knuckle spacing
+  // wrist-to-fingertip length such that the wrist-to-middle-knuckle distance (0.45 of it, plus the knuckle's sideways
+  // offset of s/2) is exactly `reach` of the view height
+  const len = Math.sqrt((reach * H) ** 2 - (0.5 * s) ** 2) / 0.45;
+  const lm = Array.from({ length: 21 }, () => n(px, py + len));
+  lm[0] = n(px, py + len);
+  const xs = [-1.5, -0.5, 0.5, 1.5];
+  [5, 9, 13, 17].forEach((k, i) => (lm[k] = n(px + xs[i] * s, py + len - 0.45 * len)));
+  [8, 12, 16, 20].forEach((k, i) => (lm[k] = n(px + xs[i] * s * 0.8 * spread, fist ? py + len * 0.52 : py)));
+  lm[4] = n(px - 3 * s, py + len * 0.5); // thumb at the side, far from the index fingertip
+  return lm;
+}
+
+// Hold a flat hand on `deck` at `pressure` for `frames` frames; optionally moving the pad around the record.
+function press(m, deck, pressure, { frames = 25, t0 = 0, degPerFrame = 0, radius = 0.6, startDeg = 0, spread, fist } = {}) {
+  const { cx, cy, r } = deck.platter;
+  let s;
+  for (let i = 0; i < frames; i++) {
+    const a = ((startDeg + degPerFrame * i) * Math.PI) / 180;
+    s = m.update([flatHand(cx + Math.cos(a) * r * radius, cy + Math.sin(a) * r * radius, { reach: reachFor(pressure), spread, fist })], t0 + i / FPS, view);
+  }
+  return s;
+}
+const NOMINAL_DEG_PER_FRAME = ((NOMINAL_OMEGA / FPS) * 180) / Math.PI;
+
+test('finger shape: together and extended is a flat hand; spread fingers and a fist are not', () => {
+  const shape = (lm) => analyzeHand(lm, W, H, 0).fingers;
+  const flat = shape(flatHand(500, 300));
+  assert.ok(flat.extended && flat.gap < 0.36, `${JSON.stringify(flat)}`);
+  const spread = shape(flatHand(500, 300, { spread: 2.6 }));
+  assert.ok(spread.extended && spread.gap > 0.5, 'fingers apart: not together');
+  const fist = shape(flatHand(500, 300, { fist: true }));
+  assert.equal(fist.extended, false, 'curled fingers are not extended, even though the tips are close together');
+  assert.ok(fingerShape(Array.from({ length: 21 }, () => ({ x: 0, y: 0, z: 0 }))).gap >= 0, 'degenerate input does not throw');
+});
+
+test('a flat hand at the surface only hovers; pushing toward the camera touches, and pressure follows the depth', () => {
+  const at = (p) => press(fresh(), A, p).touch[0];
+  assert.equal(at(0).contact, false, 'at the surface: hovering');
+  assert.equal(at(0.02).contact, false, 'a hair past it: still below the touch threshold');
+  assert.ok(at(0.5).contact);
+  const p = [0.25, 0.5, 0.75, 1].map((x) => at(x).pressure);
+  p.forEach((v, i) => assert.ok(Math.abs(v - [0.25, 0.5, 0.75, 1][i]) < 0.03, `pressure ${v}`));
+  assert.ok(p[0] < p[1] && p[1] < p[2] && p[2] < p[3], 'more depth, more pressure');
+});
+
+test('only a few centimetres matter: the whole range of pressure is TOUCH_DEPTH_CM deep, from the surface', () => {
+  assert.equal(TOUCH_DEPTH_CM, 4);
+  const pressure = (cm) => {
+    const m = fresh();
+    const { cx, cy } = A.platter;
+    let s;
+    for (let i = 0; i < 20; i++) s = m.update([flatHand(cx + 60, cy, { reach: reachAt(cm) })], i / FPS, view);
+    return s.touch[0].pressure;
+  };
+  assert.equal(pressure(38), 0, 'far side of the band');
+  assert.equal(pressure(32), 0, 'in front of the surface');
+  assert.equal(pressure(30), 0, 'at the surface');
+  assert.ok(Math.abs(pressure(28) - 0.5) < 0.03, `${pressure(28)}`);
+  assert.ok(Math.abs(pressure(26) - 1) < 0.03, `${pressure(26)}`);
+});
+test('a hand that is too far (grey) or too close (red) does not touch, even when it is flat', () => {
+  const m = fresh();
+  const { cx, cy } = A.platter;
+  let s;
+  for (let i = 0; i < 10; i++) s = m.update([flatHand(cx + 60, cy, { reach: 0.07 })], i / FPS, view);
+  assert.equal(s.hands[0].zone, 'far');
+  assert.equal(s.touch[0].contact, false);
+  const near = fresh();
+  for (let i = 0; i < 10; i++) s = near.update([flatHand(cx + 60, cy, { reach: 0.3 })], i / FPS, view);
+  assert.equal(s.hands[0].zone, 'near');
+  assert.equal(s.touch[0].contact, false);
+});
+
+test('the hand has to be over a record, and a different deck is not touched', () => {
+  const m = fresh();
+  const s = press(m, A, 0.8);
+  assert.equal(s.touch[0].contact, true);
+  assert.equal(s.touch[1].contact, false, 'the other record is untouched');
+  const out = fresh();
+  const { cx, cy, r } = A.platter;
+  let t;
+  for (let i = 0; i < 20; i++) t = out.update([flatHand(cx + r * 1.4, cy, { reach: reachFor(0.8) })], i / FPS, view);
+  assert.equal(t.touch[0].contact, false, 'pressed beside the record: nothing');
+});
+
+test('only four fingers together touch: a spread hand or a fist pressed just as hard does nothing', () => {
+  assert.equal(press(fresh(), A, 1, { spread: 2.6 }).touch[0].contact, false);
+  assert.equal(press(fresh(), A, 1, { fist: true }).touch[0].contact, false);
+  assert.equal(press(fresh(), A, 1).touch[0].contact, true);
+});
+
+test('a flat hand pressed on the record does not also press the controls under it', () => {
+  const s = press(fresh(), A, 0.8);
+  assert.equal(s.active.size, 0);
+  assert.deepEqual(s.presses.play, [false, false]);
+});
+
+// ---- BEND (the default): friction pulls the speed toward the hand's, within +-NUDGE_MAX, scaled by pressure
+test('the decks start in BEND mode', () => {
+  const s = fresh().update([], 0, view);
+  assert.deepEqual(s.mode, ['bend', 'bend']);
+});
+
+test('bend: a resting hand slows the record, more the harder it presses, never holds it', () => {
+  const nudge = (p) => press(fresh(), A, p).nudge[0];
+  assert.ok(Math.abs(nudge(1) + NUDGE_MAX) < 0.004, `${nudge(1)}`);
+  assert.ok(Math.abs(nudge(0.5) + NUDGE_MAX * 0.5) < 0.004, `${nudge(0.5)}`);
+  assert.ok(nudge(0.25) > nudge(0.5) && nudge(0.5) > nudge(1), 'harder = slower');
+  const s = press(fresh(), A, 1);
+  assert.deepEqual(s.grabbed, [false, false], 'bend mode never holds the record');
+  assert.deepEqual(s.drag, [0, 0]);
+  assert.deepEqual(s.jogRate, [0, 0]);
+});
+
+test('bend: sweeping clockwise at the record\'s own speed gives the full speed-up (half that speed is neutral)', () => {
+  const nudge = (rate, p = 1) => press(fresh(), A, p, { degPerFrame: NOMINAL_DEG_PER_FRAME * rate, frames: 70 }).nudge[0];
+  assert.ok(Math.abs(nudge(0.5)) < 0.012, `half speed is neutral: ${nudge(0.5)}`);
+  assert.ok(nudge(1) > NUDGE_MAX * 0.85, `at the record's own speed: ${nudge(1)}`);
+  assert.ok(nudge(0.75) > 0.02 && nudge(0.75) < nudge(1), `in between: ${nudge(0.75)}`);
+  assert.ok(nudge(2) <= NUDGE_MAX + 1e-9 && nudge(4) <= NUDGE_MAX + 1e-9, 'capped at the pitch-bend range');
+  assert.ok(nudge(-1) < -NUDGE_MAX * 0.85, 'sweeping anticlockwise slows it');
+  assert.ok(nudge(1, 0.5) < nudge(1, 1) && nudge(1, 0.5) > 0.02, 'with less pressure the push has less effect');
+});
+
+test('bend: the speed-up is reachable with an ordinary sweep (about 8 cm per second of hand movement)', () => {
+  // the record's own speed is 33 1/3 rpm: at 60% of the record radius that is only a few hundred pixels per second
+  const { r } = A.platter;
+  const pxPerSecond = NOMINAL_OMEGA * r * 0.6;
+  assert.ok(pxPerSecond < 450, `${pxPerSecond} px/s on screen`);
+  assert.ok(press(fresh(), A, 1, { degPerFrame: NOMINAL_DEG_PER_FRAME, frames: 70 }).nudge[0] > 0);
+});
+
+test('bend: lifting the hand lets go at once', () => {
+  const m = fresh();
+  press(m, A, 1);
+  assert.ok(m.update([flatHand(A.platter.cx + 60, A.platter.cy, { reach: reachFor(1) })], 1, view).nudge[0] < 0);
+  assert.deepEqual(m.update([], 1.05, view).nudge, [0, 0]);
+});
+
+// ---- VINYL: a light touch drags, a firm press holds the record to the hand so turning the hand scratches
+test('vinyl: a light touch drags the record, more the harder it presses, without holding it', () => {
+  const drag = (p) => {
+    const m = fresh();
+    m.toggleMode(0);
+    return press(m, A, p);
+  };
+  const ds = [0.1, 0.2, 0.3, 0.4].map((p) => drag(p).drag[0]);
+  assert.ok(ds.every((d, i) => d > 0 && d < 1 && (i === 0 || d > ds[i - 1])), `${ds}`);
+  const s = drag(0.3);
+  assert.deepEqual(s.grabbed, [false, false], 'not held yet');
+  assert.deepEqual(s.nudge, [0, 0]);
+  assert.equal(s.jogRate[0], 0);
+});
+
+test('vinyl: a firm press holds the record, and turning the hand turns the record (scratch)', () => {
+  const rate = (deg) => {
+    const m = fresh();
+    m.toggleMode(0);
+    return press(m, A, 0.8, { degPerFrame: deg, frames: 80 });
+  };
+  const still = rate(0);
+  assert.equal(still.grabbed[0], true);
+  assert.ok(Math.abs(still.jogRate[0]) < 0.1, `held still: the record stops (${still.jogRate[0]})`);
+  assert.equal(still.drag[0], 0);
+  const cw = rate(NOMINAL_DEG_PER_FRAME);
+  assert.ok(Math.abs(cw.jogRate[0] - 1) < 0.2, `clockwise at the record's own speed: ${cw.jogRate[0]}`);
+  assert.ok(rate(-NOMINAL_DEG_PER_FRAME * 2).jogRate[0] < -1.5, 'anticlockwise, fast: backwards');
+  assert.deepEqual(rate(NOMINAL_DEG_PER_FRAME).grabbed, [true, false], 'only that deck');
+});
+
+test('vinyl: the hold has hysteresis: it grips at LOCK_ON and lets go well below it', () => {
+  const m = fresh();
+  m.toggleMode(0);
+  const hold = (p, t0) => press(m, A, p, { frames: 25, t0 }).grabbed[0];
+  assert.equal(hold(0.2, 0), false);
+  assert.equal(hold(LOCK_ON + 0.15, 1), true, 'pressed past LOCK_ON');
+  assert.equal(hold(0.35, 2), true, 'eased off a little: still held');
+  assert.equal(hold(0.15, 3), false, 'eased off a lot: let go');
+  assert.equal(hold(0.35, 4), false, 'and it does not re-grip until LOCK_ON is reached again');
+});
+
+test('vinyl: a held record survives one lost frame but not a real lift', () => {
+  const m = fresh();
+  m.toggleMode(0);
+  press(m, A, 0.8, { frames: 25, t0: 0 }); // the last frame with a hand is at 24/30 s
+  assert.equal(m.update([], 25 / 30, view).grabbed[0], true, 'one dropped frame');
+  assert.equal(m.update([], 26 / 30, view).grabbed[0], true, 'two');
+  const gone = m.update([], 1.4, view);
+  assert.equal(gone.grabbed[0], false);
+  assert.equal(gone.jogRate[0], 0);
+});
+
+test('both records can be held and scratched at once, one hand each, in opposite directions', () => {
+  const m = fresh();
+  m.toggleMode(0);
+  m.toggleMode(1);
+  let s;
+  for (let i = 0; i < 80; i++) {
+    const a = (NOMINAL_DEG_PER_FRAME * i * Math.PI) / 180;
+    const pa = [A.platter.cx + A.platter.r * 0.6 * Math.cos(a), A.platter.cy + A.platter.r * 0.6 * Math.sin(a)];
+    const pb = [B.platter.cx + B.platter.r * 0.6 * Math.cos(-a), B.platter.cy + B.platter.r * 0.6 * Math.sin(-a)];
+    s = m.update([flatHand(...pa, { reach: reachFor(0.8) }), flatHand(...pb, { reach: reachFor(0.8) })], i / FPS, view);
+  }
+  assert.deepEqual(s.grabbed, [true, true]);
+  assert.ok(s.jogRate[0] > 0.7 && s.jogRate[1] < -0.7, `${s.jogRate}`);
+});
+
+test('two hands on the same record: the harder press counts', () => {
+  const m = fresh();
+  let s;
+  const { cx, cy, r } = A.platter;
+  for (let i = 0; i < 25; i++) s = m.update([flatHand(cx - r * 0.5, cy, { reach: reachFor(0.3) }), flatHand(cx + r * 0.5, cy, { reach: reachFor(0.9) })], i / FPS, view);
+  assert.ok(Math.abs(s.touch[0].pressure - 0.9) < 0.04, `${s.touch[0].pressure}`);
+});
+
+// ---- the VINYL / BEND key
+test('the mode key toggles that deck between BEND and VINYL, once per poke', () => {
+  const m = fresh();
+  const key = mid(A.mode);
+  const first = jab(m, key.x, key.y);
+  assert.deepEqual(first.at(-1).mode, ['vinyl', 'bend']);
+  assert.equal(first.flatMap((s) => s.presses.mode[0]).filter(Boolean).length, 1, 'one press, not repeated while the finger stays');
+  const second = jab(m, key.x, key.y, { t0: first.t + 2 });
+  assert.deepEqual(second.at(-1).mode, ['bend', 'bend'], 'a second poke goes back');
+  const other = jab(m, mid(B.mode).x, mid(B.mode).y, { t0: second.t + 2 });
+  assert.deepEqual(other.at(-1).mode, ['bend', 'vinyl'], 'the other deck has its own mode');
+});
+test('toggleMode lets go of a held record so the new mode starts clean', () => {
+  const m = fresh();
+  m.toggleMode(0); // vinyl
+  assert.equal(press(m, A, 0.8).grabbed[0], true);
+  m.toggleMode(0); // back to bend
+  const s = m.update([flatHand(A.platter.cx + 60, A.platter.cy, { reach: reachFor(0.8) })], 2, view);
+  assert.equal(s.grabbed[0], false);
+});
+
+test('the mode key sits left of START/STOP, inside the deck section and clear of the other keys', () => {
+  for (const [w, h] of [[1280, 720], [1024, 768], [640, 360], [1920, 1080]]) {
+    for (const d of layout(w, h).decks) {
+      assert.ok(d.mode.x1 <= d.play.x0, 'left of START/STOP');
+      assert.ok(d.mode.x0 >= d.section.x0, 'inside the section');
+      assert.ok(d.eject.x0 >= d.play.x1, 'EJECT is on the other side');
+      assert.ok(d.mode.y0 > d.platter.cy + d.platter.r * 1.05, 'below the record');
+      assert.ok(d.mode.x1 - d.mode.x0 > h * 0.08, 'big enough to hit');
+    }
+  }
+});
+
+// ---- guidance and the other modes of the app
+test('the hint text says what a flat hand is doing, or what it needs to do', () => {
+  const hover = press(fresh(), A, 0).hands[0].status;
+  assert.match(hover, /DECK A: fingers together ✓ · push \d+\.\d cm closer to the camera to touch/);
+  const bend = press(fresh(), A, 0.5).hands[0].status;
+  assert.match(bend, /DECK A slowing it -\d\.\d% \(sweep clockwise to speed it up\) · pressure 5\d%/);
+  const push = press(fresh(), A, 0.8, { degPerFrame: NOMINAL_DEG_PER_FRAME, frames: 70 }).hands[0].status;
+  assert.match(push, /DECK A speeding it up \+?\d\.\d% · pressure 8\d%/);
+  const steady = press(fresh(), A, 0.8, { degPerFrame: NOMINAL_DEG_PER_FRAME * 0.5, frames: 70 }).hands[0].status;
+  assert.match(steady, /DECK A holding its speed/);
+  const m = fresh();
+  m.toggleMode(0);
+  assert.match(press(m, A, 0.2).hands[0].status, /DECK A slowing it/);
+  assert.match(press(fresh(), A, 0).hands[0].status, /DECK A/);
+  const m2 = fresh();
+  m2.toggleMode(0);
+  assert.match(press(m2, A, 0.9).hands[0].status, /holding it: turn your hand to scratch/);
+});
+
+test('while the track browser is open, records are inert', () => {
+  const m = fresh();
+  m.browser = { count: 10, scroll: 0 };
+  const s = press(m, A, 1);
+  assert.equal(s.touch[0].contact, false);
+  assert.deepEqual([s.nudge, s.drag, s.grabbed], [[0, 0], [0, 0], [false, false]]);
+});
+
+test('the control names include the mode key', () => {
+  assert.equal(controlName('mode1'), 'DECK B VINYL/BEND');
+});
+
+// ---- explaining why a flat hand is not working
+const statusOf = (lm, m = fresh()) => m.update([lm], 0, view).hands[0].status;
+const onRecord = (opts) => flatHand(A.platter.cx + 60, A.platter.cy, opts);
+
+test('hint: curled fingers over a record are called out', () => {
+  assert.match(statusOf(onRecord({ fist: true })), /DECK A: straighten your four fingers/);
+});
+
+test('hint: spread fingers over a record show the measured gap and the limit', () => {
+  const text = statusOf(onRecord({ spread: 2.6 }));
+  assert.match(text, /DECK A: put your four fingers together \(gap 0\.\d\d, needs under 0\.55\)/);
+  const gap = Number(text.match(/gap (\d\.\d\d)/)[1]);
+  assert.ok(gap > 0.55, `${gap}`);
+});
+
+test('hint: four fingers together but not pushed in: how many cm to go, shrinking as you approach', () => {
+  const cm = (reach) => Number(statusOf(onRecord({ reach })).match(/push (\d+\.\d) cm/)[1]);
+  const far = cm(0.15 * 0.9); // 38.9 cm: the surface is at 35
+  const near = cm(0.15 * 0.97);
+  assert.ok(far > near && near > 0, `${far} then ${near}`);
+  assert.ok(Math.abs(far - 3.9) < 0.3, `${far}`);
+});
+
+test('hint: nothing about records when the hand is not over one, or is pinching', () => {
+  const away = statusOf(flatHand(W / 2, H * 0.3, {}));
+  assert.doesNotMatch(away, /DECK/);
+  const pinch = statusOf(hand(A.platter.cx + 60, A.platter.cy));
+  assert.doesNotMatch(pinch, /straighten|put your four fingers|push/);
+});
+
+test('fingers that are only a little apart still count as together (the limit is not razor thin)', () => {
+  assert.ok(press(fresh(), A, 0.8, { spread: 1.3 }).touch[0].contact, 'natural, slightly relaxed fingers');
+  assert.ok(!press(fresh(), A, 0.8, { spread: 2.2 }).touch[0].contact, 'clearly spread fingers do not');
+});
+
+test('the flat-hand flag is exposed per hand, for drawing the fingertips', () => {
+  const s = fresh().update([onRecord({}), flatHand(W - 100, 100, { spread: 2.6 })], 0, view);
+  assert.deepEqual(s.hands.map((h) => h.flat), [true, false]);
+});
+
+test('the "together" limit is a setting: a calibrated flat hand moves it, and the hysteresis follows', () => {
+  const m = fresh();
+  assert.equal(m.flatOn, DEFAULT_FLAT_ON);
+  assert.ok(Math.abs(m.flatOff - m.flatOn * 1.3) < 1e-12);
+  // a hand with fingers about 0.35 apart is flat under the default limit, but not for a user calibrated to a strict 0.3
+  const loose = (limit) => {
+    const mm = new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1, flatOn: limit });
+    return press(mm, A, 0.8, { spread: 1.35 }).touch[0].contact; // spread 1.35 reads ~0.36
+  };
+  assert.equal(loose(0.55), true);
+  assert.equal(loose(0.3), false);
+});
+
+test('the measured finger gap is the average, in the image plane: depth noise and one outlier finger do not decide it', () => {
+  const lm = flatHand(500, 300);
+  const base = analyzeHand(lm, W, H, 0).fingers.gap;
+  // push one fingertip far away in depth only (z): the gap must not change
+  const noisy = lm.map((p) => ({ ...p }));
+  noisy[20] = { ...noisy[20], z: 0.3 };
+  noisy[8] = { ...noisy[8], z: -0.3 };
+  assert.ok(Math.abs(analyzeHand(noisy, W, H, 0).fingers.gap - base) < 1e-9, 'depth does not enter the gap');
+  // moving only the little fingertip sideways changes the average by a third of what it would change the maximum
+  const wide = lm.map((p) => ({ ...p }));
+  wide[20] = { ...wide[20], x: wide[20].x - 0.05 };
+  const after = analyzeHand(wide, W, H, 0).fingers.gap;
+  assert.ok(after > base && after < base + 0.5);
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// The poke: a pointing index finger (the others curled, thumb tucked) that jabs a few cm toward the camera is a click.
+
+// A pointing hand with the index fingertip at view pixel (px, py) and the given apparent size.
+// `flex` (0..1) curls the index finger toward the camera: its tip comes ~4 cm closer than its knuckle (depth) and
+// moves toward the palm, so the finger looks shorter (about 30% at 1). `zNoise` adds depth jitter (cm) to the tip.
+function pointHand(px, py, { reach = 0.15, flex = 0, zNoise = 0, fingerRatio } = {}) {
+  const n = (x, y) => ({ x: 1 - x / W, y: y / H, z: 0 });
+  const s = 0.04 * H * (reach / 0.15);
+  const len = Math.sqrt((reach * H) ** 2 - (0.5 * s) ** 2) / 0.45;
+  const lm = Array.from({ length: 21 }, () => n(px, py + len));
+  lm[0] = n(px, py + len);
+  const xs = [-1.5, -0.5, 0.5, 1.5];
+  [5, 9, 13, 17].forEach((k, i) => (lm[k] = n(px + xs[i] * s, py + len - 0.45 * len)));
+  lm[8] = n(px, py + flex * 0.3 * 0.55 * len); // the index finger is extended: its tip is the pointer
+  const sizePx = reach * H;
+  lm[8].z = ((-flex * 4 + zNoise) * sizePx) / (W * 9.5); // normalised depth, same scale as x: 4 cm at full flex
+  if (fingerRatio) lm[8] = n(px, py + len - fingerRatio * Math.hypot(0.45 * len, 1.5 * s)); // a half-extended finger
+  [12, 16, 20].forEach((k, i) => (lm[k] = n(px + xs[i + 1] * s, py + len - 0.4 * len))); // the others are curled
+  lm[4] = n(px - 2 * s, py + len * 0.6); // the thumb is tucked away
+  return lm;
+}
+
+// Apparent size of the hand at a distance in cm, for the test mappers (their reference reach 0.15 is the surface, REF_CM).
+const reachAt = (cm) => (0.15 * REF_CM) / cm;
+
+// Hold a pointing finger at (x, y) hovering `hover` cm from the camera (the surface is at REF_CM = 30, so 33 is in front
+// of it), then push the whole hand through the surface to `press` cm over `riseFrames` frames. `drift` moves the
+// fingertip sideways by that many pixels during the push. Returns every frame's state.
+function jab(m, x, y, { hover = 33, press = 28, hold = 14, riseFrames = 4, after = 8, t0 = 0, drift = 0, driftY = 0, make = pointHand } = {}) {
+  const states = [];
+  let t = t0;
+  for (let i = 0; i < hold; i++, t += 1 / FPS) states.push(m.update([make(x, y, { reach: reachAt(hover) })], t, view));
+  for (let i = 1; i <= riseFrames + after; i++, t += 1 / FPS) {
+    const k = Math.min(1, i / riseFrames);
+    states.push(m.update([make(x + drift * k, y + driftY * k, { reach: reachAt(hover + (press - hover) * k) })], t, view));
+  }
+  states.t = t;
+  return states;
+}
+const picksOf = (states) => states.flatMap((s) => s.ui.picks);
+const pressesOf = (states) => states.flatMap((s) => s.ui.presses);
+
+test('the pointer pose: index finger out, others curled, thumb tucked; nothing else counts', () => {
+  const pose = (lm) => analyzeHand(lm, W, H, 0).pointing;
+  assert.equal(pose(pointHand(500, 300)), true);
+  assert.equal(pose(flatHand(500, 300)), false, 'a flat hand has all four fingers out');
+  assert.equal(pose(flatHand(500, 300, { fist: true })), false, 'a fist has the index curled too');
+  assert.equal(pose(openHand(500, 300)), false, 'an open hand');
+  assert.equal(pose(hand(500, 300)), false, 'a pinch');
+});
+
+test('a pointing finger aims exactly at its fingertip (not weighted toward the thumb)', () => {
+  const info = analyzeHand(pointHand(500, 300), W, H, 0);
+  assert.ok(Math.abs(info.aim.x - 500) < 1 && Math.abs(info.aim.y - 300) < 1, `${info.aim.x},${info.aim.y}`);
+});
+
+test('poking a track in the browser picks it, where the fingertip was before it jabbed', () => {
+  const m = browserMapper();
+  const states = jab(m, listX, rowY(3));
+  assert.deepEqual(picksOf(states), [3]);
+});
+
+test('the click lands on the row the finger was on, even if it drifts a little during the jab', () => {
+  const m = browserMapper();
+  assert.deepEqual(picksOf(jab(m, listX, rowY(3), { drift: BR.rowH * 0.45 })), [3], 'drifted half a row: still row 3');
+});
+
+test('a jab that sweeps across the screen is a move, not a click', () => {
+  assert.deepEqual(picksOf(jab(browserMapper(), listX, rowY(3), { drift: 200 })), []);
+});
+
+test('poking the page and close buttons presses them', () => {
+  for (const name of ['up', 'down', 'close']) {
+    const c = mid(BR.buttons[name]);
+    const states = jab(browserMapper(), c.x, c.y);
+    assert.deepEqual(pressesOf(states), [name], name);
+    assert.deepEqual(picksOf(states), []);
+  }
+});
+
+test('a click needs a real crossing: hover first, then go through the surface (a slow push is fine, like glass)', () => {
+  assert.deepEqual(picksOf(jab(browserMapper(), listX, rowY(2), { riseFrames: 60, after: 5 })), [2], 'pushing slowly through still clicks');
+  assert.deepEqual(picksOf(jab(browserMapper(), listX, rowY(2), { press: 31 })), [], 'hovering close without going through');
+  assert.deepEqual(picksOf(jab(browserMapper(), listX, rowY(2), { hold: 2 })), [], 'going through the instant the hand appears');
+  assert.deepEqual(picksOf(jab(browserMapper(), listX, rowY(2), { hover: 29, press: 27 })), [], 'a hand that never was in front of the surface');
+  assert.deepEqual(picksOf(jab(browserMapper(), listX, rowY(2), { press: 29.5 })), [2], 'just through is enough');
+});
+test('only the pointer pose clicks: a flat hand or a fist jabbing forward does nothing', () => {
+  assert.deepEqual(picksOf(jab(browserMapper(), listX, rowY(2), { make: flatHand })), []);
+  assert.deepEqual(picksOf(jab(browserMapper(), listX, rowY(2), { make: (x, y, o) => flatHand(x, y, { ...o, fist: true }) })), []);
+});
+
+test('clicks are rate-limited and need the finger to come back out: a bounce does not click twice, a later one does', () => {
+  const m = browserMapper();
+  const first = jab(m, listX, rowY(2));
+  assert.deepEqual(picksOf(first), [2]);
+  let t = first.t;
+  const out = [];
+  for (let i = 0; i < 2; i++, t += 1 / FPS) out.push(m.update([pointHand(listX, rowY(2), { reach: reachAt(33) })], t, view)); // back out in front
+  const quick = jab(m, listX, rowY(2), { hold: 0, riseFrames: 3, after: 3, t0: t });
+  assert.deepEqual(picksOf([...out, ...quick]), [], 'about 0.3 s after the first click: still cooling down');
+  const later = jab(m, listX, rowY(2), { t0: t + 2 });
+  assert.deepEqual(picksOf(later), [2]);
+  // staying through the surface does not click again either
+  const stuck = [];
+  for (let i = 0; i < 40; i++, t += 1 / FPS) stuck.push(m.update([pointHand(listX, rowY(2), { reach: reachAt(27) })], t + 10, view));
+  assert.deepEqual(picksOf(stuck), []);
+});
+test('a hand outside the distance band cannot click', () => {
+  const m = browserMapper();
+  const states = [];
+  for (let i = 0; i < 30; i++) states.push(m.update([pointHand(listX, rowY(2), { reach: 0.07 * (1 + 0.1 * Math.min(1, Math.max(0, (i - 20) / 4))) })], i / FPS, view));
+  assert.equal(states.at(-1).hands[0].zone, 'far');
+  assert.deepEqual(picksOf(states), []);
+});
+
+test('poking START/STOP, EJECT and the mode key sends those presses; poking the crossfader curve toggles it', () => {
+  const fired = (rect, pick) => jab(fresh(), mid(rect).x, mid(rect).y).map((s) => pick(s)).filter(Boolean);
+  assert.deepEqual(fired(B.play, (s) => s.presses.play[1]), [true]);
+  assert.deepEqual(fired(A.eject, (s) => s.presses.eject[0]), [true]);
+  const states = jab(fresh(), mid(B.mode).x, mid(B.mode).y);
+  assert.deepEqual(states.at(-1).mode, ['bend', 'vinyl'], 'the mode key toggled that deck');
+  assert.equal(jab(fresh(), mid(L.mixer.curve).x, mid(L.mixer.curve).y).at(-1).mixer.sharp, true);
+});
+
+test('poking a knob, fader or slider does nothing to it (they are not clickable)', () => {
+  const lo = knobAt(0, 'lo');
+  const states = jab(fresh(), lo.cx, lo.cy);
+  assert.equal(states.at(-1).mixer.ch[0].lo, 0.5);
+  const f = mid(L.mixer.faders[0]);
+  assert.ok(Math.abs(jab(fresh(), f.x, f.y).at(-1).mixer.ch[0].fader - 0.8) < 1e-9);
+  const tempo = mid(A.tempo);
+  assert.equal(jab(fresh(), tempo.x, tempo.y).at(-1).pitch[0], 0);
+});
+
+test('each click reports where and on what, so the screen can show a ripple', () => {
+  const states = jab(browserMapper(), listX, rowY(4));
+  const pokes = states.flatMap((s) => s.pokes);
+  assert.equal(pokes.length, 1);
+  assert.equal(pokes[0].control, 'm:list');
+  assert.ok(Math.abs(pokes[0].x - listX) < 2 && Math.abs(pokes[0].y - rowY(4)) < 2);
+});
+
+test('progress toward a click fills over the last 3 cm before the surface, for the ring around the cursor', () => {
+  const progressAt = (cm) => {
+    const m = browserMapper();
+    let s;
+    for (let i = 0; i < 20; i++) s = m.update([pointHand(listX, rowY(3), { reach: reachAt(cm) })], i / FPS, view);
+    return s.hands[0].poke.progress;
+  };
+  assert.equal(progressAt(34), 0, 'well in front');
+  assert.equal(progressAt(33), 0, 'exactly APPROACH_CM in front: the ring starts here');
+  assert.ok(Math.abs(progressAt(31.5) - 0.5) < 0.05, `halfway: ${progressAt(31.5)}`);
+  assert.ok(progressAt(30.2) > 0.9, 'nearly at the surface');
+  assert.equal(progressAt(29), 1, 'through it');
+  assert.equal(APPROACH_CM, 3);
+});
+test('the hint says to poke, and how far along the approach is; a pinch is not mistaken for a pointer', () => {
+  const m = browserMapper();
+  const idle = m.update([pointHand(listX, rowY(2), { reach: reachAt(34) })], 0, view).hands[0].status;
+  assert.match(idle, /pointing at TRACK LIST · poke toward the camera to click/);
+  const none = fresh().update([pointHand(5, H - 5)], 0, view).hands[0].status;
+  assert.match(none, /pointing: aim at a key or a track, then poke toward the camera/);
+  assert.doesNotMatch(statusOf(hand(listX, rowY(2))), /poke/);
+  const near = browserMapper();
+  let s;
+  for (let i = 0; i < 20; i++) s = near.update([pointHand(listX, rowY(2), { reach: reachAt(31.5) })], i / FPS, view);
+  assert.match(s.hands[0].status, /\(\d\d%\)/);
+});
+test('a pinch grab still works, and a pointing hand does not grab anything', () => {
+  const lo = knobAt(0, 'lo');
+  assert.ok(fresh().update([hand(lo.cx, lo.cy)], 0, view).active.has('knob0lo'));
+  assert.equal(fresh().update([pointHand(lo.cx, lo.cy)], 0, view).active.size, 0);
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Each gesture owns its own controls: pinch = tempo (and the mixer's knobs and faders), flat hand = the record,
+// pointer = the buttons. The pointer's cursor is shifted down onto the button row while it points over a deck.
+const hoverOf = (lm, m = fresh(), frames = 8) => {
+  let s;
+  for (let i = 0; i < frames; i++) s = m.update([lm], i / FPS, view);
+  return s;
+};
+
+test('a pinch over a deck takes the tempo slider and nothing else down there', () => {
+  const c = mid(A.tempo);
+  assert.ok(fresh().update([hand(c.x, c.y)], 0, view).active.has('tempo0'));
+  const hit = (rect) => [...fresh().update([hand(mid(rect).x, mid(rect).y)], 0, view).active];
+  assert.deepEqual(hit(A.play), []);
+  assert.deepEqual(hit(A.eject), []);
+  assert.deepEqual(hit(A.mode), []);
+});
+
+test('a pointer cannot grab or even highlight the continuous controls (knobs, faders, tempo)', () => {
+  const lo = knobAt(0, 'lo');
+  assert.equal(hoverOf(pointHand(lo.cx, lo.cy)).hover.size, 0);
+  const f = mid(L.mixer.faders[1]);
+  assert.equal(hoverOf(pointHand(f.x, f.y)).hover.size, 0);
+  const tp = mid(A.tempo);
+  assert.equal(hoverOf(pointHand(tp.x, tp.y)).hover.size, 0);
+  assert.equal(hoverOf(pointHand(lo.cx, lo.cy)).active.size, 0);
+});
+
+test('the pointer still takes the mixer\'s curve key, and a pinch does too', () => {
+  const c = mid(L.mixer.curve);
+  assert.ok(hoverOf(pointHand(c.x, c.y)).hover.has('curve'));
+  assert.ok(fresh().update([hand(c.x, c.y)], 0, view).active.has('curve'));
+});
+
+test('a pointing finger over the middle of a record puts the cursor on the buttons below', () => {
+  const { cx, cy } = A.platter;
+  const at = (x) => hoverOf(pointHand(x, cy));
+  assert.ok(at(cx).hover.has('play0'), 'above START/STOP');
+  assert.ok(at(mid(A.eject).x).hover.has('eject0'), 'above EJECT');
+  assert.ok(at(mid(A.mode).x).hover.has('mode0'), 'above VINYL/BEND');
+  const s = at(cx);
+  assert.ok(s.hands[0].cursorShift > 250, `shift ${s.hands[0].cursorShift}`);
+  assert.ok(Math.abs(s.hands[0].track.p.y - mid(A.play).y) < 40, 'the cursor is on the button row');
+  assert.ok(Math.abs(s.hands[0].track.p.x - cx) < 2, 'and it has not moved sideways');
+});
+
+test('a poke from over the record presses the button below it', () => {
+  const { cx, cy } = A.platter;
+  const states = jab(fresh(), cx, cy);
+  assert.equal(states.flatMap((s) => s.presses.play).filter((v) => v).length, 1);
+  assert.equal(states.flatMap((s) => s.pokes).length, 1);
+  assert.equal(states.flatMap((s) => s.pokes)[0].control, 'play0');
+  const eject = jab(fresh(), mid(A.eject).x, cy);
+  assert.ok(eject.some((s) => s.presses.eject[0]));
+  const mode = jab(fresh(), mid(B.mode).x, cy);
+  assert.deepEqual(mode.at(-1).mode, ['bend', 'vinyl']);
+});
+
+test('a finger that is already down at the buttons points at them directly (no shift)', () => {
+  const c = mid(B.play);
+  const s = hoverOf(pointHand(c.x, c.y));
+  assert.equal(s.hands[0].cursorShift, 0);
+  assert.ok(s.hover.has('play1'));
+});
+
+test('the shift is only over a deck: in the mixer the finger points at what is under it', () => {
+  const c = mid(L.mixer.curve);
+  const s = hoverOf(pointHand(c.x, c.y));
+  assert.equal(s.hands[0].cursorShift, 0);
+  assert.deepEqual([...s.hover], ['curve']);
+});
+
+test('the shift is off while the track browser is open: the cursor is exactly the fingertip', () => {
+  const m = browserMapper();
+  const s = hoverOf(pointHand(BR.list.x0 + 60, rowY(3)), m);
+  assert.equal(s.hands[0].cursorShift, 0);
+  assert.equal(s.ui.hoverRow, 3);
+});
+
+test('the cursor slides down onto the buttons instead of jumping, and back up when the pose changes', () => {
+  const { cx, cy } = A.platter;
+  const m = fresh();
+  const shifts = [];
+  for (let i = 0; i < 12; i++) shifts.push(m.update([pointHand(cx, cy)], i / FPS, view).hands[0].cursorShift);
+  assert.ok(shifts[0] === 0 || shifts[0] < shifts.at(-1) * 0.5, `starts near zero: ${shifts[0]}`);
+  assert.ok(shifts.every((v, i) => i === 0 || v >= shifts[i - 1] - 1e-9), 'grows steadily');
+  assert.ok(shifts.at(-1) > 250, `ends at the full shift: ${shifts.at(-1)}`);
+  const back = [];
+  for (let i = 12; i < 24; i++) back.push(m.update([flatHand(cx, cy)], i / FPS, view).hands[0].cursorShift);
+  assert.ok(back.at(-1) < 5, `a flat hand is not shifted: ${back.at(-1)}`);
+  assert.ok(back[0] > back.at(-1), 'it eases back rather than snapping');
+});
+
+test('the shifted cursor never goes below the button row', () => {
+  const { cx } = A.platter;
+  const s = hoverOf(pointHand(cx, L.decks[0].pointer.limit - 5));
+  assert.ok(s.hands[0].track.p.y <= L.decks[0].pointer.maxY + 1e-6, `${s.hands[0].track.p.y}`);
+});
+
+test('the pointer shift has sensible geometry for every screen shape', () => {
+  for (const [w, h] of [[1280, 720], [1024, 768], [640, 360], [1920, 1080]]) {
+    for (const d of layout(w, h).decks) {
+      const buttons = (d.play.y0 + d.play.y1) / 2;
+      assert.ok(Math.abs(d.platter.cy + d.pointer.shift - buttons) < 1e-6, 'the record centre lands on the button row');
+      assert.ok(d.pointer.limit < d.play.y0 && d.pointer.maxY > d.play.y1 - h * 0.05 && d.pointer.maxY < d.display.y0, 'limits are around the button row');
+      assert.ok(d.pointer.shift > h * 0.3, 'a real shift, so the hand can stay high in the camera frame');
+    }
+  }
+});
+
+test('pinching still remembers what it was aimed at, and never an aimed-at button', () => {
+  // the pointer armed a button; closing into a pinch must not let the pinch grab it
+  const m = fresh();
+  const c = mid(A.mode);
+  for (let i = 0; i < 6; i++) m.update([pointHand(c.x, c.y)], i / FPS, view);
+  const s = m.update([hand(c.x, c.y)], 7 / FPS, view);
+  assert.equal(s.active.size, 0);
+  assert.deepEqual(s.presses.mode, [false, false]);
+});
+
+test('the hint explains the pointer: what it is pointing at', () => {
+  const { cx, cy } = A.platter;
+  assert.match(hoverOf(pointHand(cx, cy)).hands[0].status, /pointing at DECK A START\/STOP · poke toward the camera to click/);
+});
+
+// ---- the finger-only click: curl the index finger toward the camera, without moving the hand
+function flexJab(m, x, y, { flex = 1, riseFrames = 3, hold = 14, after = 6, t0 = 0, zNoise = 0, worlds = false, hover = 32.5 } = {}) {
+  const states = [];
+  let time = t0;
+  const frame = (k) => {
+    const lm = pointHand(x, y, { reach: reachAt(hover), flex: k, zNoise: zNoise ? (states.length % 2 ? zNoise : -zNoise) : 0 });
+    states.push(m.update([lm], time, view, worlds ? [worldOf(lm, reachAt(hover))] : []));
+    time += 1 / FPS;
+  };
+  for (let i = 0; i < hold; i++) frame(0);
+  for (let i = 1; i <= riseFrames + after; i++) frame(Math.min(1, i / riseFrames) * flex);
+  states.t = time;
+  return states;
+}
+
+// Metric world landmarks for a hand made of normalised ones: x, y and z in metres, palm length 9.5 cm.
+function worldOf(lm, reach) {
+  const k = 0.095 / (reach * H);
+  return lm.map((p) => ({ x: (1 - p.x) * W * k, y: p.y * H * k, z: p.z * W * k }));
+}
+
+test('curling just the index finger toward the camera clicks, without the hand moving', () => {
+  const states = flexJab(browserMapper(), listX, rowY(3));
+  assert.deepEqual(picksOf(states), [3]);
+  assert.ok(states.every((s) => Math.abs(s.hands[0].reach - reachAt(32.5)) < 1e-9), 'the hand itself did not get closer: only the finger moved');
+});
+
+test('the click lands on the row that was aimed at, even though the curling fingertip moves in the image', () => {
+  // the helper moves the tip about 40 px toward the palm as the finger curls: more than half a row
+  const states = flexJab(browserMapper(), listX, rowY(3));
+  assert.deepEqual(picksOf(states), [3], 'not row 4, where the fingertip ends up');
+});
+
+test('the cursor holds still while the finger flexes', () => {
+  const states = flexJab(browserMapper(), listX, rowY(3));
+  const ys = states.map((s) => s.hands[0].track.p.y);
+  const settled = ys[10];
+  assert.ok(Math.max(...ys.slice(10)) - Math.min(...ys.slice(10)) < 12, `moved ${Math.max(...ys.slice(10)) - Math.min(...ys.slice(10))} px`);
+  assert.ok(Math.abs(ys.at(-1) - settled) < 12);
+});
+
+test('the pointer pose survives the curl, and only a pointer-ish hand keeps it', () => {
+  const half = analyzeHand(pointHand(500, 300, { fingerRatio: 1.2 }), W, H, 0);
+  assert.equal(half.pointing, false, 'a half-curled finger does not START a pointer');
+  assert.equal(half.pointingLoose, true);
+  const m = fresh();
+  for (let i = 0; i < 6; i++) m.update([pointHand(500, 300)], i / FPS, view);
+  assert.equal(m.update([pointHand(500, 300, { fingerRatio: 1.2 })], 6 / FPS, view).hands[0].pointing, true, 'but it keeps one');
+  const flat = fresh();
+  for (let i = 0; i < 6; i++) flat.update([pointHand(500, 300)], i / FPS, view);
+  assert.equal(flat.update([flatHand(500, 300)], 6 / FPS, view).hands[0].pointing, false, 'a flat hand is not');
+});
+
+test('a small flex (about 1 cm), a slow flex, or a flex the instant the hand appears does not click', () => {
+  assert.deepEqual(picksOf(flexJab(browserMapper(), listX, rowY(2), { flex: 0.25 })), []);
+  assert.deepEqual(picksOf(flexJab(browserMapper(), listX, rowY(2), { riseFrames: 60, after: 5 })), [], 'curling slowly over 2 s');
+  assert.deepEqual(picksOf(flexJab(browserMapper(), listX, rowY(2), { hold: 2 })), []);
+  assert.deepEqual(picksOf(flexJab(browserMapper(), listX, rowY(2), { flex: 0.7 })), [2], 'about 3 cm is enough');
+});
+
+test('depth jitter alone never clicks: the finger must also visibly shorten', () => {
+  const m = browserMapper();
+  const states = [];
+  for (let i = 0; i < 30; i++) states.push(m.update([pointHand(listX, rowY(2), { reach: reachAt(32.5), zNoise: i % 2 ? 5 : -5 })], i / FPS, view));
+  assert.deepEqual(picksOf(states), []);
+  assert.ok(states.every((s) => s.hands[0].poke.progress < 1));
+});
+
+test('it works with the tracker\'s metric landmarks too', () => {
+  const states = flexJab(browserMapper(), listX, rowY(3), { worlds: true });
+  assert.deepEqual(picksOf(states), [3]);
+  const info = analyzeHand(pointHand(500, 300, { flex: 1 }), W, H, 0, worldOf(pointHand(500, 300, { flex: 1 }), 0.15));
+  assert.ok(Math.abs(info.tipDepthCm - 4) < 0.2, `${info.tipDepthCm} cm`);
+  const estimated = analyzeHand(pointHand(500, 300, { flex: 1 }), W, H, 0);
+  assert.ok(Math.abs(estimated.tipDepthCm - info.tipDepthCm) < 0.3, 'and the estimate without them agrees');
+});
+
+test('curling a finger of a flat hand or a fist does not click (only the pointer pose does)', () => {
+  const states = [];
+  const m = browserMapper();
+  for (let i = 0; i < 20; i++) states.push(m.update([flatHand(listX, rowY(2), { reach: 0.15 })], i / FPS, view));
+  assert.deepEqual(picksOf(states), []);
+});
+
+test('progress toward a finger click rises as the finger curls, for the ring', () => {
+  const states = flexJab(browserMapper(), listX, rowY(3), { flex: 0.45, riseFrames: 4, after: 2 });
+  const p = states.map((s) => s.hands[0].poke.progress);
+  assert.equal(p[0], 0);
+  assert.ok(p.at(-1) > 0.4 && p.at(-1) < 1, `${p.at(-1)}`);
+});
+
+test('a finger click works from over a record too, onto the shifted button row', () => {
+  const { cx, cy } = A.platter;
+  const states = flexJab(fresh(), cx, cy);
+  assert.equal(states.flatMap((s) => s.presses.play).filter(Boolean).length, 1);
+  assert.equal(states.flatMap((s) => s.pokes).length, 1);
+});
+
+test('the older whole-hand jab still clicks', () => {
+  assert.deepEqual(picksOf(jab(browserMapper(), listX, rowY(3))), [3]);
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// One virtual surface for the whole device: a locked distance (30 cm by default). Hover in front of it, click by
+// passing through it, press a record through it. All distances are in the same locked centimetres.
+test('the surface is locked at 30 cm by default, and the calibrated hand is exactly on it', () => {
+  const m = new GestureMapper();
+  assert.equal(m.surfaceCm, 30);
+  assert.ok(Math.abs(m.distanceCm(m.refReach) - 30) < 1e-9);
+  assert.ok(Math.abs(m.distanceCm(m.refReach * 30 / 33) - 33) < 1e-9, 'a smaller hand is farther');
+  const s = fresh().update([flatHand(A.platter.cx + 60, A.platter.cy, { reach: reachAt(30) })], 0, view);
+  assert.ok(Math.abs(s.hands[0].cm - 30) < 0.01, `${s.hands[0].cm}`);
+  assert.equal(s.surfaceCm, 30);
+});
+
+test('hovering at 33 to 36 cm and going through the 30 cm surface clicks; going nowhere near it does not', () => {
+  for (const hover of [33, 34.5, 36]) {
+    assert.deepEqual(picksOf(jab(browserMapper(), listX, rowY(2), { hover, press: 28 })), [2], `hovering at ${hover} cm`);
+  }
+  assert.deepEqual(picksOf(jab(browserMapper(), listX, rowY(2), { hover: 36, press: 32 })), [], 'moved closer but not through');
+});
+
+test('curling the finger from a hover at 33 cm clicks when the FINGERTIP gets closer than 30 cm', () => {
+  // the finger curls 4 cm toward the camera at full flex: 33 - 4 = 29 cm, through the surface
+  assert.deepEqual(picksOf(flexJab(browserMapper(), listX, rowY(3), { hover: 33, flex: 1 })), [3]);
+  // from 36 cm the same curl only gets the tip to 32 cm: not through
+  assert.deepEqual(picksOf(flexJab(browserMapper(), listX, rowY(3), { hover: 36, flex: 1 })), []);
+  // from 36 cm the hand has to come closer too (here to 33 cm), and then the curl clicks
+  const m = browserMapper();
+  const states = [];
+  let t = 0;
+  for (let i = 0; i < 14; i++, t += 1 / FPS) states.push(m.update([pointHand(listX, rowY(3), { reach: reachAt(36) })], t, view));
+  for (let i = 0; i < 8; i++, t += 1 / FPS) states.push(m.update([pointHand(listX, rowY(3), { reach: reachAt(36 - 3 * Math.min(1, i / 4)) })], t, view));
+  for (let i = 0; i < 6; i++, t += 1 / FPS) states.push(m.update([pointHand(listX, rowY(3), { reach: reachAt(33), flex: Math.min(1, i / 3) })], t, view));
+  assert.deepEqual(picksOf(states), [3]);
+});
+
+test('the fingertip distance is reported, in the same centimetres as the surface', () => {
+  const m = browserMapper();
+  let s;
+  for (let i = 0; i < 20; i++) s = m.update([pointHand(listX, rowY(2), { reach: reachAt(33) })], i / FPS, view);
+  assert.ok(Math.abs(s.hands[0].poke.tipCm - 33) < 0.3, `${s.hands[0].poke.tipCm}`);
+  const through = browserMapper();
+  const states = flexJab(through, listX, rowY(2), { hover: 33, flex: 1 });
+  const atClick = states.find((s) => s.pokes.length);
+  assert.ok(atClick.hands[0].poke.tipCm < 30 && atClick.hands[0].poke.tipCm > 28, `at the click the fingertip is just through the surface: ${atClick.hands[0].poke.tipCm}`);
+});
+
+test('the same surface serves records and clicks: pushing a flat hand through it presses, a pointer through it clicks', () => {
+  const { cx, cy } = A.platter;
+  assert.equal(fresh().update([flatHand(cx + 60, cy, { reach: reachAt(33) })], 0, view).touch[0].contact, false, 'in front of the surface: just hovering');
+  assert.ok(press(fresh(), A, 0.5).touch[0].contact, 'through it: touching');
+  const clicks = jab(fresh(), cx, cy);
+  assert.equal(clicks.flatMap((s) => s.pokes).length, 1, 'and the pointer clicked when it went through');
+});
+
+test('moving the surface changes the scale of every "few centimetres", not the gestures', () => {
+  const at = (surface, cm) => {
+    const m = new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1, surfaceCm: surface });
+    const { cx, cy } = A.platter;
+    let s;
+    // hand size for being `cm` from the camera when the calibrated size (0.15) is `surface` cm away
+    for (let i = 0; i < 20; i++) s = m.update([flatHand(cx + 60, cy, { reach: (0.15 * surface) / cm })], i / FPS, view);
+    return s.touch[0].pressure;
+  };
+  assert.ok(Math.abs(at(30, 28) - 0.5) < 0.03);
+  assert.ok(Math.abs(at(40, 38) - 0.5) < 0.03, 'at a 40 cm surface the same 2 cm through is the same pressure');
+  assert.ok(Math.abs(at(40, 38) - at(30, 28)) < 0.02, 'identical, whatever the surface distance');
+  const m = new GestureMapper();
+  m.setSurface(40);
+  assert.equal(m.surfaceCm, 40);
+  assert.ok(Math.abs(m.distanceCm(m.refReach) - 40) < 1e-9);
+  assert.ok(m.maxReach > m.refReach && m.minReach < m.refReach, 'the band stays around the surface');
+  assert.ok(Math.abs(m.distanceCm(m.minReach) - (40 + 8)) < 1e-9 && Math.abs(m.distanceCm(m.maxReach) - (40 - 5)) < 1e-9);
+});
+
+test('a click at a different surface distance works the same way', () => {
+  const m = new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1, surfaceCm: 40 });
+  m.browser = { count: 30, scroll: 0 };
+  m.update([], 0, view);
+  const states = [];
+  let t = 0;
+  const reach = (cm) => (0.15 * 40) / cm;
+  for (let i = 0; i < 14; i++, t += 1 / FPS) states.push(m.update([pointHand(listX, rowY(2), { reach: reach(43) })], t, view));
+  for (let i = 1; i <= 12; i++, t += 1 / FPS) states.push(m.update([pointHand(listX, rowY(2), { reach: reach(43 - 5 * Math.min(1, i / 4)) })], t, view));
+  assert.deepEqual(picksOf(states), [2]);
+});
+
+test('fingers relaxing as a hand leaves a record are not a pinch: they grab nothing until they open', () => {
+  const m = fresh();
+  press(m, A, 0.8, { frames: 15 }); // slowing deck A with a flat hand
+  const lo = knobAt(0, 'lo');
+  let s;
+  for (let i = 0; i < 12; i++) s = m.update([hand(lo.cx, lo.cy)], 15 / FPS + i / FPS, view); // the hand drops onto the mixer, fingers loosely closed
+  assert.equal(s.active.size, 0, 'no accidental grab of the channel');
+  const t = 2;
+  m.update([gapHand(lo.cx, lo.cy, 0.9)], t, view); // fingers open
+  m.update([hand(lo.cx, lo.cy)], t + 0.2, view);
+  assert.ok(m.update([hand(lo.cx, lo.cy)], t + 0.23, view).active.has('knob0lo'), 'a deliberate pinch afterwards works');
+});
+
+test('close to the surface the button under the cursor is locked: drifting as the finger comes closer still clicks it', () => {
+  const drift = BR.rowH * 0.9; // lands on the next row, but is not a sweep
+  assert.ok(drift < 720 * 0.1, `${drift}`);
+  assert.deepEqual(picksOf(jab(browserMapper(), listX, rowY(2), { driftY: drift })), [2], 'the click goes to the row that was aimed at');
+});
+
+test('the lock lets go when the hand clearly moves away, and then the swipe is not a click', () => {
+  assert.deepEqual(picksOf(jab(browserMapper(), listX, rowY(2), { driftY: 200 })), []);
+});
+
+test('the cursor holds still on a locked button', () => {
+  const states = jab(browserMapper(), listX, rowY(2), { driftY: 30, riseFrames: 8, after: 0 });
+  const ys = states.slice(-4).map((s) => s.hands[0].track.p.y);
+  assert.ok(Math.max(...ys) - Math.min(...ys) < 1, `${ys}`);
+});
+
+test('a pinching hand that moves next to the other hand keeps its knob (hands are matched by the closest pair)', () => {
+  const lo = knobAt(0, 'lo');
+  const m = new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1 });
+  const open = (x) => gapHand(x, lo.cy, 0.9);
+  let s;
+  for (let i = 0; i < 4; i++) s = m.update([hand(lo.cx, lo.cy), open(lo.cx + 40)], i / FPS, view);
+  assert.ok(s.active.has('knob0lo'), 'grabbed');
+  // the pinching hand drifts toward the other hand: it is now nearer to the other hand's old spot than to its own
+  s = m.update([hand(lo.cx + 25, lo.cy), open(lo.cx + 50)], 4 / FPS, view);
+  s = m.update([hand(lo.cx + 45, lo.cy), open(lo.cx + 60)], 5 / FPS, view);
+  assert.ok(s.active.has('knob0lo'), 'still held by the same hand');
+});
+
+test('a knob survives its hand moving a long way, and a dropout of a third of a second', () => {
+  const lo = knobAt(0, 'lo');
+  const m = new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1 });
+  let s;
+  for (let i = 0; i < 4; i++) s = m.update([hand(lo.cx, lo.cy)], i / FPS, view);
+  assert.ok(s.active.has('knob0lo'));
+  for (let i = 4; i < 14; i++) s = m.update([hand(lo.cx + (i - 3) * 40, lo.cy)], i / FPS, view); // 400 px away in 10 frames
+  assert.ok(s.active.has('knob0lo'), 'far from the knob and still holding it');
+  for (let i = 14; i < 24; i++) s = m.update([], i / FPS, view); // detection drops out for 0.33 s
+  s = m.update([hand(lo.cx + 480, lo.cy)], 24 / FPS, view);
+  assert.ok(s.active.has('knob0lo'), 'and again after the dropout');
+});
+
+test('the state says why the last grab ended (shown with Hints)', () => {
+  const lo = knobAt(0, 'lo');
+  const m = new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1 });
+  let s;
+  for (let i = 0; i < 4; i++) s = m.update([hand(lo.cx, lo.cy)], i / FPS, view);
+  assert.equal(s.released, null);
+  s = m.update([gapHand(lo.cx, lo.cy, 0.9)], 4 / FPS, view);
+  assert.match(s.released.why, /^fingers opened/);
+  assert.equal(s.released.name, 'CH1 LO');
+  for (let i = 5; i < 8; i++) s = m.update([hand(lo.cx, lo.cy)], i / FPS, view);
+  for (let i = 8; i < 30; i++) s = m.update([], i / FPS, view);
+  assert.match(s.released.why, /camera lost the hand/);
+  assert.equal(m.update([], 10, view).released, null, 'it fades after a few seconds');
+});
+
+test('a hand pinching a knob next to a record does not also touch the record', () => {
+  const lo = knobAt(0, 'lo');
+  const m = new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1 });
+  let s;
+  for (let i = 0; i < 4; i++) s = m.update([hand(lo.cx, lo.cy)], i / FPS, view);
+  const { cx, cy } = A.platter;
+  for (let i = 4; i < 12; i++) s = m.update([hand(cx + (lo.cx - cx) * (1 - (i - 3) / 8), cy)], i / FPS, view); // drifts over the record
+  assert.equal(s.touch[0].contact, false);
+});
+
+// ---- per-hand calibration: each hand's readings are rescaled so the shared thresholds suit both
+test('per-hand pinch: a hand that reads tighter than average needs a looser reading to count', () => {
+  const lo = knobAt(0, 'lo'); // on the left half: the left hand
+  const grabsAt = (sides) => {
+    const m = new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1 });
+    m.setSides(sides);
+    m.update([gapHand(lo.cx, lo.cy, 0.3)], 0, view);
+    return m.update([gapHand(lo.cx, lo.cy, 0.3)], 1 / FPS, view).active.has('knob0lo');
+  };
+  assert.equal(grabsAt({}), false, 'a 0.3 reading is not a pinch on the shared threshold (0.27)');
+  assert.equal(grabsAt({ L: { on: 0.34 } }), true, 'but this hand\'s own threshold is 0.34');
+  assert.equal(grabsAt({ R: { on: 0.34 } }), false, 'the other hand\'s calibration does not apply to it');
+});
+
+test('per-hand twist: a hand that turns less than average moves a knob further per degree', () => {
+  const lo = knobAt(0, 'lo');
+  const turned = (sides) => {
+    const m = new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1 });
+    m.setSides(sides);
+    const base = -Math.PI / 2;
+    let s;
+    for (let i = 0; i <= 10; i++) s = m.update([rolledHand(lo.cx, lo.cy, base + (i * 0.04))], i / FPS, view);
+    return s.mixer.ch[0].lo - 0.5;
+  };
+  const plain = turned({});
+  const small = turned({ L: { sweep: m0().knobSweep / 1.5 } });
+  assert.ok(Math.abs(small - 1.5 * plain) < 0.02, `${small} vs ${plain}`);
+});
+const m0 = () => new GestureMapper({ refReach: 0.15 });
+
+test('per-hand size: a hand that always reads larger is rescaled to the shared distance', () => {
+  const { cx, cy } = A.platter;
+  const readCm = (sides) => {
+    const m = new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1 });
+    m.setSides(sides);
+    let s;
+    for (let i = 0; i < 15; i++) s = m.update([flatHand(cx, cy, { reach: 0.18 })], i / FPS, view);
+    return s.hands[0].cm;
+  };
+  assert.ok(Math.abs(readCm({}) - 25) < 1, `${readCm({})}`);
+  assert.ok(Math.abs(readCm({ L: { reach: 0.18 } }) - 30) < 1, 'this hand at the surface reads 0.18');
+});
+
+test('a wild per-hand calibration is limited, so a bad measurement cannot make pinching hard', () => {
+  const lo = knobAt(0, 'lo');
+  const m = new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1 });
+  m.setSides({ L: { on: 0.1 } }); // this would multiply the readings by 2.7
+  const s = m.update([gapHand(lo.cx, lo.cy, 0.2)], 0, view);
+  assert.ok(s.hands[0].pinchRatio <= s.hands[0].pinchRaw * 1.34, `${s.hands[0].pinchRatio} vs raw ${s.hands[0].pinchRaw}`);
+  assert.ok(s.hands[0].pinchRatio > s.hands[0].pinchRaw * 1.3, 'but it is still stretched as far as the limit allows');
 });
