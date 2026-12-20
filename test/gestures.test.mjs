@@ -1084,7 +1084,9 @@ function flatHand(px, py, { reach = 0.15, spread = 1, fist = false } = {}) {
   lm[0] = n(px, py + len);
   const xs = [-1.5, -0.5, 0.5, 1.5];
   [5, 9, 13, 17].forEach((k, i) => (lm[k] = n(px + xs[i] * s, py + len - 0.45 * len)));
-  [8, 12, 16, 20].forEach((k, i) => (lm[k] = n(px + xs[i] * s * 0.8 * spread, fist ? py + len * 0.52 : py)));
+  // the tips: the index and middle fingertips are centred on the touch point (px, py)
+  const txs = [-0.5, 0.5, 1.5, 2.5];
+  [8, 12, 16, 20].forEach((k, i) => (lm[k] = n(px + txs[i] * s * 0.8 * spread, fist ? py + len * 0.52 : py)));
   lm[4] = n(px - 3 * s, py + len * 0.5); // thumb at the side, far from the index fingertip
   return lm;
 }
@@ -1328,7 +1330,7 @@ test('the mode key sits left of START/STOP, inside the deck section and clear of
 // ---- guidance and the other modes of the app
 test('the hint text says what a flat hand is doing, or what it needs to do', () => {
   const hover = press(fresh(), A, 0).hands[0].status;
-  assert.match(hover, /DECK A: fingers together ✓ · push \d+\.\d cm closer to the camera to touch/);
+  assert.match(hover, /DECK A: two fingers together ✓ · push \d+\.\d cm closer to the camera to touch/);
   const bend = press(fresh(), A, 0.5).hands[0].status;
   assert.match(bend, /DECK A slowing it -\d\.\d% \(sweep clockwise to speed it up\) · pressure 5\d%/);
   const push = press(fresh(), A, 0.8, { degPerFrame: NOMINAL_DEG_PER_FRAME, frames: 70 }).hands[0].status;
@@ -1361,17 +1363,17 @@ const statusOf = (lm, m = fresh()) => m.update([lm], 0, view).hands[0].status;
 const onRecord = (opts) => flatHand(A.platter.cx + 60, A.platter.cy, opts);
 
 test('hint: curled fingers over a record are called out', () => {
-  assert.match(statusOf(onRecord({ fist: true })), /DECK A: straighten your four fingers/);
+  assert.match(statusOf(onRecord({ fist: true })), /DECK A: straighten your index and middle fingers/);
 });
 
 test('hint: spread fingers over a record show the measured gap and the limit', () => {
   const text = statusOf(onRecord({ spread: 2.6 }));
-  assert.match(text, /DECK A: put your four fingers together \(gap 0\.\d\d, needs under 0\.55\)/);
+  assert.match(text, /DECK A: put your index and middle fingers together \(gap 0\.\d\d, needs under 0\.55\)/);
   const gap = Number(text.match(/gap (\d\.\d\d)/)[1]);
   assert.ok(gap > 0.55, `${gap}`);
 });
 
-test('hint: four fingers together but not pushed in: how many cm to go, shrinking as you approach', () => {
+test('hint: two fingers together but not pushed in: how many cm to go, shrinking as you approach', () => {
   const cm = (reach) => Number(statusOf(onRecord({ reach })).match(/push (\d+\.\d) cm/)[1]);
   const far = cm(0.15 * 0.9); // 38.9 cm: the surface is at 35
   const near = cm(0.15 * 0.97);
@@ -1409,7 +1411,7 @@ test('the "together" limit is a setting: a calibrated flat hand moves it, and th
   assert.equal(loose(0.3), false);
 });
 
-test('the measured finger gap is the average, in the image plane: depth noise and one outlier finger do not decide it', () => {
+test('the measured finger gap is between the index and middle fingertips, in the image plane: depth noise and the other fingers do not decide it', () => {
   const lm = flatHand(500, 300);
   const base = analyzeHand(lm, W, H, 0).fingers.gap;
   // push one fingertip far away in depth only (z): the gap must not change
@@ -1417,11 +1419,15 @@ test('the measured finger gap is the average, in the image plane: depth noise an
   noisy[20] = { ...noisy[20], z: 0.3 };
   noisy[8] = { ...noisy[8], z: -0.3 };
   assert.ok(Math.abs(analyzeHand(noisy, W, H, 0).fingers.gap - base) < 1e-9, 'depth does not enter the gap');
-  // moving only the little fingertip sideways changes the average by a third of what it would change the maximum
+  // the ring and little fingers can be anywhere: the gap does not change
   const wide = lm.map((p) => ({ ...p }));
-  wide[20] = { ...wide[20], x: wide[20].x - 0.05 };
-  const after = analyzeHand(wide, W, H, 0).fingers.gap;
-  assert.ok(after > base && after < base + 0.5);
+  wide[20] = { ...wide[20], x: wide[20].x - 0.2 };
+  wide[16] = { ...wide[16], x: wide[16].x + 0.2 };
+  assert.ok(Math.abs(analyzeHand(wide, W, H, 0).fingers.gap - base) < 1e-9);
+  // moving the index fingertip sideways does
+  const apart = lm.map((p) => ({ ...p }));
+  apart[8] = { ...apart[8], x: apart[8].x + 0.05 };
+  assert.ok(analyzeHand(apart, W, H, 0).fingers.gap > base + 0.3);
 });
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1453,11 +1459,11 @@ const reachAt = (cm) => (0.15 * REF_CM) / cm;
 // Hold a pointing finger at (x, y) hovering `hover` cm from the camera (the surface is at REF_CM = 30, so 33 is in front
 // of it), then push the whole hand through the surface to `press` cm over `riseFrames` frames. `drift` moves the
 // fingertip sideways by that many pixels during the push. Returns every frame's state.
-function jab(m, x, y, { hover = 33, press = 28, hold = 14, riseFrames = 4, after = 8, t0 = 0, drift = 0, driftY = 0, make = pointHand } = {}) {
+function jab(m, x, y, { hover = 33, press = 28, hold = 14, riseFrames = 4, after = 8, t0 = 0, drift = 0, driftY = 0, make = pointHand, fps = FPS } = {}) {
   const states = [];
   let t = t0;
-  for (let i = 0; i < hold; i++, t += 1 / FPS) states.push(m.update([make(x, y, { reach: reachAt(hover) })], t, view));
-  for (let i = 1; i <= riseFrames + after; i++, t += 1 / FPS) {
+  for (let i = 0; i < hold; i++, t += 1 / fps) states.push(m.update([make(x, y, { reach: reachAt(hover) })], t, view));
+  for (let i = 1; i <= riseFrames + after; i++, t += 1 / fps) {
     const k = Math.min(1, i / riseFrames);
     states.push(m.update([make(x + drift * k, y + driftY * k, { reach: reachAt(hover + (press - hover) * k) })], t, view));
   }
@@ -1726,13 +1732,13 @@ test('the hint explains the pointer: what it is pointing at', () => {
 });
 
 // ---- the finger-only click: curl the index finger toward the camera, without moving the hand
-function flexJab(m, x, y, { flex = 1, riseFrames = 3, hold = 14, after = 6, t0 = 0, zNoise = 0, worlds = false, hover = 32.5 } = {}) {
+function flexJab(m, x, y, { flex = 1, riseFrames = 3, hold = 14, after = 6, t0 = 0, zNoise = 0, worlds = false, hover = 32.5, fps = FPS } = {}) {
   const states = [];
   let time = t0;
   const frame = (k) => {
     const lm = pointHand(x, y, { reach: reachAt(hover), flex: k, zNoise: zNoise ? (states.length % 2 ? zNoise : -zNoise) : 0 });
     states.push(m.update([lm], time, view, worlds ? [worldOf(lm, reachAt(hover))] : []));
-    time += 1 / FPS;
+    time += 1 / fps;
   };
   for (let i = 0; i < hold; i++) frame(0);
   for (let i = 1; i <= riseFrames + after; i++) frame(Math.min(1, i / riseFrames) * flex);
@@ -2043,4 +2049,52 @@ test('a wild per-hand calibration is limited, so a bad measurement cannot make p
   const s = m.update([gapHand(lo.cx, lo.cy, 0.2)], 0, view);
   assert.ok(s.hands[0].pinchRatio <= s.hands[0].pinchRaw * 1.34, `${s.hands[0].pinchRatio} vs raw ${s.hands[0].pinchRaw}`);
   assert.ok(s.hands[0].pinchRatio > s.hands[0].pinchRaw * 1.3, 'but it is still stretched as far as the limit allows');
+});
+
+test('a record is touched by the index and middle fingers together: the ring and little finger can be curled or spread', () => {
+  const { cx, cy, r } = A.platter;
+  const touches = (edit) => {
+    const m = fresh();
+    let s;
+    for (let i = 0; i < 20; i++) {
+      const lm = flatHand(cx + r * 0.6, cy, { reach: reachFor(0.8) });
+      edit?.(lm);
+      s = m.update([lm], i / FPS, view);
+    }
+    return s.touch[0].contact;
+  };
+  const curl = (lm) => {
+    for (const [tip, knuckle] of [[16, 13], [20, 17]]) lm[tip] = { ...lm[knuckle] };
+  };
+  const wide = (lm) => {
+    lm[16] = { ...lm[16], x: lm[16].x - 0.08 };
+    lm[20] = { ...lm[20], x: lm[20].x - 0.16 };
+  };
+  const vSign = (lm) => (lm[8] = { ...lm[8], x: lm[8].x + 0.07 });
+  assert.equal(touches(), true, 'all four together');
+  assert.equal(touches(curl), true, 'ring and little finger curled in');
+  assert.equal(touches(wide), true, 'ring and little finger out to the side');
+  assert.equal(touches(vSign), false, 'index and middle apart (a V) is not a touch');
+  assert.equal(touches((lm) => (lm[12] = { ...lm[5] })), false, 'a curled middle finger is not a touch');
+});
+
+test('the touch point is between the index and middle fingertips', () => {
+  const lm = flatHand(500, 300);
+  const info = analyzeHand(lm, W, H, 0);
+  assert.ok(Math.abs(info.pad.x - 500) < 1 && Math.abs(info.pad.y - 300) < 1, `${info.pad.x}, ${info.pad.y}`);
+});
+
+test('clicks work at the low frame rates of a phone (10 and 15 fps)', () => {
+  for (const fps of [10, 15, 20]) {
+    const hold = Math.ceil(fps * 0.5); // the same half second of hovering
+    const picks = picksOf(jab(browserMapper(), listX, rowY(2), { fps, hold, riseFrames: Math.max(1, Math.round(fps * 0.13)), after: Math.ceil(fps * 0.3) }));
+    assert.deepEqual(picks, [2], `${fps} fps`);
+  }
+});
+
+test('curling just the finger also clicks at a phone\'s frame rate', () => {
+  for (const fps of [10, 15]) {
+    const picks = picksOf(flexJab(browserMapper(), listX, rowY(2), { fps, hold: Math.ceil(fps * 0.5), riseFrames: 2, after: 4, hover: 31.5 }));
+    assert.deepEqual(picks, [2], `${fps} fps`);
+  }
 });

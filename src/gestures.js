@@ -27,7 +27,7 @@ const LOOSE_RATIO = 1.15; // fingers that stay this much looser than the start t
 const LOOSE_FRAMES = 8; // so relaxing the pinch a little is enough to release, without opening the hand wide
 const APPLY_LIMIT = 1.3; // a held control only follows the hand while the pinch is still this firm (so letting go never moves it)
 const HOLD_REACH = [0.6, 1.4]; // a held grab tolerates the hand drifting this far outside the reach limits
-// Touching a record is a different gesture from grabbing a control: a FLAT HAND, four fingers extended and held together,
+// Touching a record is a different gesture from grabbing a control: a FLAT HAND, index and middle fingers extended and held together,
 // like a palm laid on a real platter (a two-finger pinch no longer grabs records). Depth is pressure: the hand has to be
 // pushed toward the camera past the "surface" (REF_CM, the calibrated comfortable distance) to touch the record at all,
 // and pressure grows over the next TOUCH_DEPTH_CM, so only a few centimetres of movement matter, and pushing harder
@@ -336,12 +336,8 @@ export function analyzeHand(lm, w, h, margin = 0, world = null) {
     palm.x += p[k].x / PALM_MCPS.length;
     palm.y += p[k].y / PALM_MCPS.length;
   }
-  // Where a flat hand touches: the middle of the four fingertips.
-  const pad = { x: 0, y: 0 };
-  for (const k of FINGER_TIPS) {
-    pad.x += p[k].x / FINGER_TIPS.length;
-    pad.y += p[k].y / FINGER_TIPS.length;
-  }
+  // Where a flat hand touches: between the index and middle fingertips (the two fingers a DJ presses a record with).
+  const pad = { x: (p[8].x + p[12].x) / 2, y: (p[8].y + p[12].y) / 2 };
   // The index finger's flex, for the finger-only click: how long it looks (tip to knuckle, in palm lengths) and how far
   // the tip is closer to the camera than the knuckle (cm; positive = closer). Metric landmarks give the depth directly;
   // otherwise it is estimated from the normalised depth, which shares the image's scale.
@@ -351,11 +347,13 @@ export function analyzeHand(lm, w, h, margin = 0, world = null) {
   return { lm, pinchRatio, point, palm, aim, pad, pointing, pointingLoose, chord, tipDepthCm, tip: p[INDEX_TIP], fingers: fingerShape(world ?? p), roll: palmAngle(p), reach: handReach(p, h, 1 - 2 * margin), points: p };
 }
 
-// Are the four fingers extended and held together? `gap` is the largest distance between neighbouring fingertips as a
+// Are the index and middle fingers extended and held together? `gap` is the distance between their tips as a
 // fraction of the palm width (about 0.25 for fingers pressed together, 0.6 or more when spread), `extended` is false
 // for a fist or curled fingers. Only ratios of distances are used, so it works on image or metric world landmarks.
-const FINGER_TIPS = [8, 12, 16, 20];
-const FINGER_MCPS = [5, 9, 13, 17];
+// The touch is made by the index and middle fingers: both straight and held together. Ring and little finger can be
+// anywhere (flat with them, or curled in), like pressing a record with two fingers.
+const FINGER_TIPS = [8, 12];
+const FINGER_MCPS = [5, 9];
 // The pointer pose: index finger extended, middle, ring and little finger curled. Only ratios of distances, so it works
 // on image or metric world landmarks.
 export function isPointing(P, extension = POINT_EXT) {
@@ -369,8 +367,8 @@ export function fingerShape(P) {
   const d2 = (a, b) => Math.hypot(P[a].x - P[b].x, P[a].y - P[b].y);
   const d3 = (a, b) => Math.hypot(P[a].x - P[b].x, P[a].y - P[b].y, (P[a].z ?? 0) - (P[b].z ?? 0));
   const width = d2(5, 17) || 1;
-  // the AVERAGE gap (one outlying finger, usually the little one, should not decide it), in the image plane
-  const gap = (d2(8, 12) + d2(12, 16) + d2(16, 20)) / 3 / width;
+  // the gap between the index and middle fingertips, in the image plane (fingertip depth is the noisiest part)
+  const gap = d2(8, 12) / width;
   const extended = FINGER_TIPS.every((tip, i) => d3(tip, WRIST) >= FINGER_EXT * d3(FINGER_MCPS[i], WRIST));
   return { gap, extended };
 }
@@ -727,9 +725,12 @@ export class GestureMapper {
         tr.hoverStart = undefined;
         continue;
       }
-      const base = h.filter((s) => t - s.t >= POKE_BASE_MIN && t - s.t <= POKE_BASE_MAX);
+      let base = h.filter((s) => t - s.t >= POKE_BASE_MIN && t - s.t <= POKE_BASE_MAX);
+      // at a low frame rate (a phone: 10-15 fps) the window holds only one or two frames: take the newest few that are old
+      // enough instead
+      if (base.length < 3) base = h.filter((s) => t - s.t >= POKE_BASE_MIN).slice(-3);
       // the pointer must have been up and steady for the whole base window already, not just have appeared
-      if (base.length < 3 || h.length < 4 || t - h[0].t < POKE_BASE_MAX) continue;
+      if (base.length < 2 || h.length < 3 || t - h[0].t < POKE_BASE_MAX) continue;
       // pointing steadily for the whole window up to now, not just this frame
       if (!h.every((s) => s.pointing || t - s.t > POKE_BASE_MAX)) {
         tr.hoverStart = undefined;
@@ -843,10 +844,10 @@ export class GestureMapper {
     if (over >= 0 && !info.pointing && info.pinchRatio >= this.pinchOn && !this.grabs.some((g) => g.track === info.track)) {
       const deck = `DECK ${'AB'[over]}`;
       const f = info.fingers;
-      if (!f.extended) return `${deck}: straighten your four fingers (they look curled)`;
-      if (!info.flat) return `${deck}: put your four fingers together (gap ${f.gap.toFixed(2)}, needs under ${this.flatOn.toFixed(2)})`;
+      if (!f.extended) return `${deck}: straighten your index and middle fingers (they look curled)`;
+      if (!info.flat) return `${deck}: put your index and middle fingers together (gap ${f.gap.toFixed(2)}, needs under ${this.flatOn.toFixed(2)})`;
       const cmBehind = this.distanceCm(info.track.reach) - (this.surfaceCm - TOUCH_ON * TOUCH_DEPTH_CM);
-      return `${deck}: fingers together ✓ · push ${Math.max(0, cmBehind).toFixed(1)} cm closer to the camera to touch`;
+      return `${deck}: two fingers together ✓ · push ${Math.max(0, cmBehind).toFixed(1)} cm closer to the camera to touch`;
     }
     if (info.pointing && !this.grabs.some((g) => g.track === info.track)) {
       const name = info.track.armed ? controlName(info.track.armed.id) : null;
@@ -924,7 +925,7 @@ export class GestureMapper {
       info.active = tr.engaged;
       info.holdOk = tr.reach > this.minReach * HOLD_REACH[0] && tr.reach < this.maxReach * HOLD_REACH[1];
       info.zone = tr.engaged ? 'ok' : tr.reach <= lo ? 'far' : 'near';
-      // Four fingers together and extended (a flat hand), with hysteresis so a slightly loose hand doesn't flicker.
+      // Index and middle fingers together and extended (a flat hand), with hysteresis so a slightly loose hand doesn't flicker.
       tr.flat = info.fingers.extended && info.fingers.gap <= (tr.flat ? this.flatOff : this.flatOn);
       info.flat = tr.flat;
       // Pressure: how far past the "surface" (the calibrated comfortable distance) the hand is pushed toward the camera.

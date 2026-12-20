@@ -208,7 +208,7 @@ export class Stage {
       g.fillStyle = 'rgba(255,255,255,0.45)';
       g.textAlign = 'center';
       g.fillText(vinyl ? 'VINYL · press to slow · press hard to hold' : 'BEND · press to slow · sweep clockwise to speed up', cx, cy - r * 0.8);
-      g.fillText('four fingers together, hand toward the camera', cx, cy - r * 0.8 + 14 * u);
+      g.fillText('index + middle together, hand toward the camera', cx, cy - r * 0.8 + 14 * u);
       // drawn after the hands, so the pressure stays readable on top of the hand and its shadow
       if (touch?.contact) onTop.push(() => {
         const p = touch.pressure;
@@ -425,9 +425,9 @@ export class Stage {
           g.lineCap = 'butt';
         }
       }
-      // the four fingertips: green when they count as a flat hand (four fingers together and straight), amber if not
+      // the index and middle fingertips: green when they count as a touch (straight and together), amber if not
       g.fillStyle = hand.flat ? ACTIVE : '#ffb347';
-      for (const k of [8, 12, 16, 20]) {
+      for (const k of [8, 12]) {
         g.beginPath();
         g.arc(hand.points[k].x, hand.points[k].y, 5 * u, 0, Math.PI * 2);
         g.fill();

@@ -246,7 +246,7 @@ const cpCtx = cp.hand.getContext('2d');
 let calib = null;
 const deg = (rad) => `${Math.abs((rad * 180) / Math.PI).toFixed(0)}°`;
 const CP_TITLES = {
-  distance: 'Hold both hands flat, four fingers straight and together, where you want the virtual surface: the plane you will click through',
+  distance: 'Hold both hands flat, index and middle fingers straight and together, where you want the virtual surface: the plane you will click through',
   closed: 'Pinch with both hands: touch your thumb and index fingertips together',
   open: 'Open both hands: spread your thumb and index finger wide apart',
   twist: 'Twist: keep pinching with both hands and turn them left and right, as far as is comfortable',

@@ -204,14 +204,14 @@ test('distance step: curled fingers are asked to straighten, and nothing counts'
   const cal = new Calibration({ steps: ['distance'] });
   run(cal, 90, 0, () => flatPose(0.3, { extended: false }));
   assert.equal(cal.progress, 0);
-  assert.match(cal.message, /straighten your four fingers/i);
+  assert.match(cal.message, /straighten your index and middle fingers/i);
 });
 
 test('distance step: spread fingers are asked to come together, and nothing counts', () => {
   const cal = new Calibration({ steps: ['distance'] });
   run(cal, 90, 0, () => flatPose(FLAT_TOGETHER_MAX + 0.1));
   assert.equal(cal.progress, 0);
-  assert.match(cal.message, /put your four fingers together/i);
+  assert.match(cal.message, /put your index and middle fingers together/i);
 });
 
 test('distance step: a steady flat hand counts, and its finger gap is reported live', () => {

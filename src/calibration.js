@@ -1,6 +1,6 @@
 // Guided calibration, pure logic (no DOM). It uses BOTH hands: the left and the right one are measured separately (they
 // read a little differently to the camera), and each step waits until both hands have done their part. Steps:
-//   distance  hold both hands FLAT (four fingers straight and together) still where you want the virtual surface
+//   distance  hold both hands FLAT (index and middle fingers straight and together) still where you want the virtual surface
 //             -> the surface distance, each hand's size reading, and how "together" a flat hand looks to this user
 //   closed    hold a firm pinch with each hand                                         \  -> personal pinch threshold
 //   open      hold the thumb and index wide apart                                       /     (for each hand)
@@ -33,7 +33,7 @@ const median = (arr) => [...arr].sort((a, b) => a - b)[Math.floor(arr.length / 2
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 export const FLAT_TOGETHER_MAX = 0.9; // a gap this big is plainly spread fingers, not a flat hand to learn from
 
-// The "four fingers together" limit from the user's own flat hand: the typical fingertip gap while they held it, with
+// The "fingers together" limit from the user's own flat hand: the typical fingertip gap while they held it, with
 // a margin for wobble. Returns null when too few frames were measured.
 export function flatOnFromGaps(gaps) {
   if (gaps.length < 15) return null;
@@ -144,7 +144,7 @@ export class Calibration {
     return SIDES.filter((s) => !ok.has(s));
   }
 
-  // Hold both hands flat (four fingers straight and together) still, wherever is most comfortable for playing.
+  // Hold both hands flat (index and middle fingers straight and together) still, wherever is most comfortable for playing.
   _distance(by, settling) {
     const ok = new Set();
     let shown = null;
@@ -193,8 +193,8 @@ export class Calibration {
     } else if (!this.inZone && ok.size === 0 && this._flatCount(by) === 0) {
       this.count = Math.max(0, this.count - 2);
       this.message = notExtended
-        ? 'Straighten your four fingers: hold your hands flat toward the camera'
-        : 'Put your four fingers together: hold flat hands, like laying them on a record';
+        ? 'Straighten your index and middle fingers: hold your hands flat toward the camera'
+        : 'Put your index and middle fingers together: hold flat hands, like laying them on a record';
     } else {
       const lacking = this._missing(ok).filter((s) => this.sidesSeen.has(s) || this.need === 2);
       this._hold(
