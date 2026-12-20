@@ -66,6 +66,9 @@ export const CHORD_MIN = 0.08; // how much the finger must shorten to count full
 const PALM_CM = 9.5; // wrist to middle knuckle, to turn normalised depth into centimetres when metric landmarks are missing
 const LOCK_CM = 4; // once the fingertip is this close to the surface (or closer) the button under the cursor is locked in...
 const LOCK_RELEASE = 0.1; // ...until the hand really moves away from it by this fraction of min(w, h)
+const LOCK_RELEASE_COMMITTED = 0.15; // ...but once the finger is within LOCK_COMMIT_CM of the surface (the push has begun: a forward push also slides sideways) it takes a lot more
+const LOCK_COMMIT_CM = 2;
+const POINT_GRACE_S = 0.3; // a finger that was hovering over a button stays a pointer this long after the pose is lost (a fast push blurs it)
 const POINT_EXT_LOOSE = 1.0; // a pointer stays a pointer while the finger curls (its tip no longer has to be far out)
 const POKE_BASE_MIN = 0.12;
 const POKE_BASE_MAX = 0.32;
@@ -756,7 +759,9 @@ export class GestureMapper {
       tr.lock = null;
       tr.locked = false;
       const h = tr.hist ?? [];
-      if (!info.active || !info.pointing || this._lockout.has(tr.id)) {
+      // (a hand that was hovering and then went past the "too close" limit in one quick push still counts for the click)
+      const pushedTooFar = !info.active && info.zone === 'near' && tr.hoverStart !== undefined;
+      if ((!info.active && !pushedTooFar) || !info.pointing || this._lockout.has(tr.id)) {
         tr.hoverStart = undefined;
         continue;
       }
@@ -784,7 +789,8 @@ export class GestureMapper {
       if (tipCm >= S + LOCK_CM) tr.lockBroken = false;
       else if (!tr.lockBroken) {
         const lock = prevLock ?? (tr.armed ? { ctl: tr.armed, x: tr.p.x, y: tr.p.y } : null);
-        if (lock && Math.hypot(tr.raw.x - tr.pRaw.x, tr.raw.y - tr.pRaw.y) <= m * LOCK_RELEASE) tr.lock = lock;
+        const release = tipCm < S + LOCK_COMMIT_CM ? LOCK_RELEASE_COMMITTED : LOCK_RELEASE;
+        if (lock && Math.hypot(tr.raw.x - tr.pRaw.x, tr.raw.y - tr.pRaw.y) <= m * release) tr.lock = lock;
         else if (prevLock) tr.lockBroken = true; // the hand moved away: no new lock until the finger has come back out
         tr.locked = !!tr.lock;
       }
@@ -938,7 +944,11 @@ export class GestureMapper {
       tr.raw = info.aim;
       const dtPrev = tr.seen === undefined ? 0 : t - tr.seen;
       // a pointer stays a pointer while its finger curls for a click
-      tr.pointing = info.pointing || (!!tr.pointing && info.pointingLoose);
+      if (info.pointing || info.pointingLoose) tr.pointSeen = t;
+      // ...and, while it was hovering over a button, for a moment after the pose is lost, as a fast push blurs the finger:
+      // otherwise the click it was about to make is missed
+      const stillAiming = tr.hoverStart !== undefined && t - (tr.pointSeen ?? -Infinity) < POINT_GRACE_S && info.pinchStart >= this.pinchOn;
+      tr.pointing = info.pointing || (!!tr.pointing && info.pointingLoose) || stillAiming;
       info.pointing = tr.pointing;
       // while a button is locked for the click the cursor holds still on it
       if (!(tr.pointing && tr.locked && tr.pRaw)) {

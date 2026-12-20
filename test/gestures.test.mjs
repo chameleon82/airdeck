@@ -2298,3 +2298,42 @@ test('the crossfader switch keeps a clear gap above the crossfader, and below th
     assert.ok(sw.y0 - labelY >= h * 0.009, 'clear of the label');
   }
 });
+
+// ---- a fast push: the finger may go straight through to "too close", and blur
+test('a fast, hard push straight into the red zone still clicks (the hand was hovering a moment before)', () => {
+  for (const fps of [30, 15, 10]) {
+    const picks = picksOf(jab(browserMapper(), listX, rowY(2), { fps, hold: Math.ceil(fps * 0.5), press: 14, riseFrames: 1, after: 4 }));
+    assert.deepEqual(picks, [2], `${fps} fps, pushed to 14 cm in one frame`);
+  }
+});
+
+test('a hand that is already too close does not click: it has to have been hovering first', () => {
+  const m = browserMapper();
+  const states = [];
+  for (let i = 0; i < 20; i++) states.push(m.update([pointHand(listX, rowY(2), { reach: reachAt(22) })], i / FPS, view));
+  assert.deepEqual(picksOf(states), []);
+});
+
+test('the pointer pose blurring during the push does not lose the click', () => {
+  let calls = 0;
+  // the finger is a clean pointer while it hovers, then the camera sees an open blur for the frames of the push
+  const make = (x, y, o) => (++calls <= 14 ? pointHand(x, y, o) : flatHand(x, y, { reach: o.reach }));
+  const picks = picksOf(jab(browserMapper(), listX, rowY(2), { hold: 14, riseFrames: 3, after: 5, make }));
+  assert.deepEqual(picks, [2]);
+});
+
+test('a finger that only drifted off the pointer pose without ever hovering over a button does not click', () => {
+  let calls = 0;
+  const make = (x, y, o) => (++calls <= 3 ? pointHand(x, y, o) : flatHand(x, y, { reach: o.reach }));
+  assert.deepEqual(picksOf(jab(browserMapper(), listX, rowY(2), { hold: 6, riseFrames: 3, after: 5, make })), []);
+});
+
+test('a forward push that slides sideways (more than before the push) still clicks the button that was locked', () => {
+  const slide = 90; // px: over the 72 px that used to let the lock go, under a real sweep
+  for (const fps of [30, 15]) {
+    const picks = picksOf(jab(browserMapper(), listX, rowY(2), { fps, hold: Math.ceil(fps * 0.5), driftY: slide, riseFrames: Math.max(2, Math.round(fps * 0.12)), after: 4 }));
+    assert.deepEqual(picks, [2], `${fps} fps: the row that was aimed at`);
+  }
+  // a big sweep across the screen while pushing is still not a click
+  assert.deepEqual(picksOf(jab(browserMapper(), listX, rowY(2), { driftY: 230 })), []);
+});
