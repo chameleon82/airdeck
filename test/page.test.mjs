@@ -50,12 +50,20 @@ test('the page height follows the visible area on mobile browsers (dvh) and does
 test('phones start fullscreen/landscape from the Start tap and use a lighter camera stream', () => {
   const main = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
   const start = main.slice(main.indexOf('async function start()'));
-  assert.ok(start.indexOf('goLandscape()') > -1 && start.indexOf('goLandscape()') < start.indexOf('await'), 'called before any await, so it is still inside the tap');
+  assert.ok(start.indexOf('fullscreen.enter()') > -1 && start.indexOf('fullscreen.enter()') < start.indexOf('await'), 'called before any await, so it is still inside the tap');
   const hands = fs.readFileSync(new URL('../src/hands.js', import.meta.url), 'utf8');
-  assert.match(hands, /pointer: coarse[\s\S]*640[\s\S]*360/);
+  assert.match(hands, /isCoarse\(\)[\s\S]*640[\s\S]*360/);
   const audio = fs.readFileSync(new URL('../src/audio.js', import.meta.url), 'utf8');
   const create = audio.slice(audio.indexOf('export async function createAudio'));
   assert.ok(create.indexOf('ctx.resume()') > create.indexOf('new AudioContext') && create.indexOf('ctx.resume()') < create.indexOf('await'), 'audio resumed synchronously in the tap');
+});
+
+test('file choosers announce themselves to the fullscreen keeper and ask it to restore afterwards', () => {
+  const main = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  assert.match(main, /willOpenDialog\(\)[\s\S]{0,120}showDirectoryPicker|fullscreen\.willOpenDialog\(\); \/\/ the chooser/);
+  assert.ok((main.match(/fullscreen\.restore\(\)/g) ?? []).length >= 3, 'restored after the folder chooser, the folder picker and the single-file choosers');
+  assert.match(main, /\$\(`file\$\{i\}`\)\.addEventListener\('click', \(\) => fullscreen\.willOpenDialog\(\)\)/);
+  assert.match(html, /id="fsBtn"/);
 });
 
 test('there are no Threading or Quality settings: the detector is always in the background and drawing is always light', () => {

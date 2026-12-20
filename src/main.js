@@ -4,6 +4,7 @@ import { createTracker } from './hands-worker.js';
 import { GestureMapper, analyzeHand, NEAR_CM, FAR_CM } from './gestures.js';
 import { Calibration, CLOSED_ZONE_MAX, OPEN_ZONE_MIN, TWIST_TARGET } from './calibration.js';
 import { Stage } from './scene.js';
+import { FullscreenKeeper } from './fullscreen.js';
 import { MusicController } from './music.js';
 import { tracksFromDirectory, tracksFromFileList, trackTitle } from './library.js';
 
@@ -65,16 +66,18 @@ const makeTracker = (pref) =>
   });
 const savedDelegate = ['auto', 'gpu', 'cpu'].includes(localStorage.getItem('delegate')) ? localStorage.getItem('delegate') : 'auto';
 
-// Phones: go fullscreen and ask for landscape (best effort; works on Android Chrome, not iOS Safari).
-// Called straight from the Start tap, because browsers only allow this from a user gesture.
-function goLandscape() {
-  const el = document.documentElement;
-  const full = el.requestFullscreen?.({ navigationUI: 'hide' }) ?? Promise.resolve();
-  full.then(() => screen.orientation?.lock?.('landscape')).catch(() => {});
-}
+// Phones: fullscreen and landscape. The keeper (fullscreen.js) re-enters fullscreen after a file chooser knocks the page
+// out of it, on the next tap, and the button below is the obvious way to do it by hand.
+const fsBtn = $('fsBtn');
+const fullscreen = new FullscreenKeeper({
+  doc: document,
+  onLost: () => (fsBtn.hidden = false),
+  onRestored: () => (fsBtn.hidden = true),
+});
+fsBtn.addEventListener('click', () => fullscreen.enter());
 
 async function start() {
-  if (coarse) goLandscape();
+  if (coarse) fullscreen.enter(); // called straight from the Start tap: browsers only allow fullscreen from a tap
   $('start').disabled = true;
   try {
     status.textContent = 'Rendering demo tracks…';
@@ -439,7 +442,9 @@ $('start').addEventListener('click', start);
 $('menuBtn').addEventListener('click', () => $('controls').classList.toggle('open'));
 [0, 1].forEach((i) => {
   $(`play${i}`).addEventListener('click', () => togglePlay(i));
+  $(`file${i}`).addEventListener('click', () => fullscreen.willOpenDialog());
   $(`file${i}`).addEventListener('change', async (e) => {
+    fullscreen.restore();
     const f = e.target.files[0];
     if (f) music.onLoad(i, trackTitle(f.name), await audio.decks[i].loadTrack(f, trackTitle(f.name)));
     e.target.value = '';
@@ -460,6 +465,7 @@ function useTracks(tracks) {
 
 // Choosing a folder must come from a real click or tap (browsers require it), so this is a button, not a gesture.
 async function chooseMusic() {
+  fullscreen.willOpenDialog(); // the chooser will knock a fullscreen page out of fullscreen
   if (typeof showDirectoryPicker !== 'function') {
     $('musicInput').click(); // browsers without the folder picker: a folder or multi-file chooser instead
     return;
@@ -473,11 +479,13 @@ async function chooseMusic() {
   }
   say('reading the folder…');
   useTracks(await tracksFromDirectory(dir));
+  fullscreen.restore();
 }
 $('musicBtn').addEventListener('click', chooseMusic);
 $('musicInput').addEventListener('change', (e) => {
   useTracks(tracksFromFileList(e.target.files));
   e.target.value = '';
+  fullscreen.restore(); // try to go back to fullscreen now; if the browser refuses, the next tap does
 });
 
 // mouse / touch / keyboard on the track browser (hands are the main way, these are a convenience)
