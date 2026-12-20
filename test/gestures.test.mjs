@@ -53,7 +53,8 @@ test('hysteresis: a slightly relaxed pinch keeps the grab, opening further lets 
   const p = mid(L.mixer.xfader);
   assert.equal(m.update([gapHand(p.x, p.y, 0.1)], 0, view).active.has('xfader'), true);
   assert.equal(m.update([gapHand(p.x, p.y, 0.35)], 1 / 30, view).active.has('xfader'), true); // between on (0.27) and off (0.39)
-  assert.equal(m.update([gapHand(p.x, p.y, 0.9)], 2 / 30, view).active.has('xfader'), false); // clearly open: released at once
+  assert.equal(m.update([gapHand(p.x, p.y, 0.9)], 2 / 30, view).active.has('xfader'), true); // one clearly open frame: a glitch?
+  assert.equal(m.update([gapHand(p.x, p.y, 0.9)], 3 / 30, view).active.has('xfader'), false); // two in a row: released
 });
 
 test('a briefly ambiguous pinch does not drop a grab, but a few frames of it do', () => {
@@ -76,12 +77,13 @@ test('fingers that are only moderately apart do not start a grab', () => {
   assert.equal(new GestureMapper({ refReach: 0.15, margin: 0, confirmFrames: 1 }).update([gapHand(mid(L.mixer.xfader).x, mid(L.mixer.xfader).y, 0.15)], 0, view).active.has('xfader'), true);
 });
 
-test('a pinch must hold for two frames before it grabs (default), and one open frame ends it', () => {
+test('a pinch must hold for two frames before it grabs (default), and two open frames end it (one is a glitch)', () => {
   const m = new GestureMapper({ refReach: 0.15, margin: 0 });
   const p = mid(L.mixer.xfader);
   assert.equal(m.update([hand(p.x, p.y)], 0, view).active.has('xfader'), false); // first frame: not yet
   assert.equal(m.update([hand(p.x, p.y)], 1 / 30, view).active.has('xfader'), true);
-  assert.equal(m.update([gapHand(p.x, p.y, 0.9)], 2 / 30, view).active.has('xfader'), false); // single open frame releases
+  assert.equal(m.update([gapHand(p.x, p.y, 0.9)], 2 / 30, view).active.has('xfader'), true); // a single open frame is ignored
+  assert.equal(m.update([gapHand(p.x, p.y, 0.9)], 3 / 30, view).active.has('xfader'), false); // two in a row release
   // a lone one-frame glitch never grabs
   const g = new GestureMapper({ refReach: 0.15, margin: 0 });
   g.update([gapHand(p.x, p.y, 0.9)], 0, view);
@@ -148,9 +150,9 @@ test('grabbing a slider never moves it, wherever the pinch lands: tempo, volume 
   assert.equal(fresh().update([hand(A.tempo.x0, tempo.y)], 0, view).pitch[0], 0);
   const f = L.mixer.faders[0];
   const top = fresh().update([hand((f.x0 + f.x1) / 2, f.y0 + 4)], 0, view);
-  assert.equal(top.mixer.ch[0].fader, 0.8, 'a pinch at the top of a volume fader leaves it where it was');
+  assert.equal(top.mixer.ch[0].fader, 1, 'a pinch at the top of a volume fader leaves it where it was');
   const bottom = fresh().update([hand((f.x0 + f.x1) / 2, f.y1 - 4)], 0, view);
-  assert.equal(bottom.mixer.ch[0].fader, 0.8);
+  assert.equal(bottom.mixer.ch[0].fader, 1);
   const x = L.mixer.xfader;
   assert.equal(fresh().update([hand(x.x0 + 3, mid(x).y)], 0, view).mixer.xfader, 0.5, 'a pinch at the end of the crossfader');
   assert.equal(fresh().update([hand(x.x1 - 3, mid(x).y)], 0, view).mixer.xfader, 0.5);
@@ -229,13 +231,15 @@ test('crossfader and channel faders follow the hand relative to the grab', () =>
 
   const f = L.mixer.faders[1];
   const flen = f.y1 - f.y0;
-  const cap = { x: mid(f).x, y: f.y1 - 0.8 * flen }; // channel faders start at 0.8
-  assert.ok(Math.abs(fresh().update([hand(cap.x, cap.y)], 0, view).mixer.ch[1].fader - 0.8) < 1e-9);
+  const cap = { x: mid(f).x, y: f.y1 - 1 * flen }; // channel faders start at the top: 100%
+  assert.ok(Math.abs(fresh().update([hand(cap.x, cap.y)], 0, view).mixer.ch[1].fader - 1) < 1e-9);
+  const pulled = dragFrom(fresh(), cap, { x: cap.x, y: cap.y + flen * 0.3 }).mixer;
+  assert.ok(Math.abs(pulled.ch[1].fader - 0.7) < 0.03, `${pulled.ch[1].fader}`);
+  assert.equal(pulled.ch[0].fader, 1); // other channel untouched
   const up = dragFrom(fresh(), cap, { x: cap.x, y: f.y0 - flen * 0.1 }).mixer;
-  assert.ok(Math.abs(up.ch[1].fader - 1) < 1e-9);
-  assert.equal(up.ch[0].fader, 0.8); // other channel untouched
+  assert.ok(Math.abs(up.ch[1].fader - 1) < 1e-9, 'already at the top');
   const down = dragFrom(fresh(), cap, { x: cap.x, y: cap.y + flen * 0.4 }).mixer.ch[1].fader;
-  assert.ok(Math.abs(down - 0.4) < 0.03, `${down}`);
+  assert.ok(Math.abs(down - 0.6) < 0.03, `${down}`);
 });
 
 // Closed-pinch hand at view pixel (px, py) whose palm points along `angle` (radians, clockwise on screen).
@@ -892,7 +896,8 @@ const browserMapper = (count = 30, scroll = 0) => {
   m.update([], 0, view); // lets the mapper notice the browser is open
   return m;
 };
-const lift = (m, t) => m.update([gapHand(listX, 300, 0.9)], t, view); // fingers open: the pinch ends at once
+// fingers open: the pinch ends after two open frames (one alone is taken for a glitch)
+const lift = (m, t) => (m.update([gapHand(listX, 300, 0.9)], t - 0.02, view), m.update([gapHand(listX, 300, 0.9)], t, view));
 
 test('each deck has an EJECT key beside START/STOP, inside its section and clear of everything else', () => {
   for (const [w, h] of [[1280, 720], [1024, 768], [640, 360]]) {
@@ -1577,7 +1582,7 @@ test('poking a knob, fader or slider does nothing to it (they are not clickable)
   const states = jab(fresh(), lo.cx, lo.cy);
   assert.equal(states.at(-1).mixer.ch[0].lo, 0.5);
   const f = mid(L.mixer.faders[0]);
-  assert.ok(Math.abs(jab(fresh(), f.x, f.y).at(-1).mixer.ch[0].fader - 0.8) < 1e-9);
+  assert.ok(Math.abs(jab(fresh(), f.x, f.y).at(-1).mixer.ch[0].fader - 1) < 1e-9);
   const tempo = mid(A.tempo);
   assert.equal(jab(fresh(), tempo.x, tempo.y).at(-1).pitch[0], 0);
 });
@@ -1996,7 +2001,8 @@ test('the state says why the last grab ended (shown with Hints)', () => {
   let s;
   for (let i = 0; i < 4; i++) s = m.update([hand(lo.cx, lo.cy)], i / FPS, view);
   assert.equal(s.released, null);
-  s = m.update([gapHand(lo.cx, lo.cy, 0.9)], 4 / FPS, view);
+  m.update([gapHand(lo.cx, lo.cy, 0.9)], 4 / FPS, view);
+  s = m.update([gapHand(lo.cx, lo.cy, 0.9)], 4.5 / FPS, view);
   assert.match(s.released.why, /^fingers opened/);
   assert.equal(s.released.name, 'CH1 LO');
   for (let i = 5; i < 8; i++) s = m.update([hand(lo.cx, lo.cy)], i / FPS, view);
@@ -2160,7 +2166,8 @@ test('a loose pinch (straight fingers) is held with headroom of its own: ordinar
   const m = fresh();
   m.update([gapHand(p.x, p.y, 0.23)], 0, view);
   for (let i = 1; i <= 4; i++) m.update([gapHand(p.x, p.y, 0.23)], i / FPS, view);
-  assert.equal(m.update([gapHand(p.x, p.y, 0.9)], 5 / FPS, view).active.has('xfader'), false);
+  m.update([gapHand(p.x, p.y, 0.9)], 5 / FPS, view);
+  assert.equal(m.update([gapHand(p.x, p.y, 0.9)], 6 / FPS, view).active.has('xfader'), false);
 });
 
 test('each deck has a CUE key between the mode key and START/STOP; a poke presses it once, and a pinch does nothing', () => {
@@ -2193,8 +2200,101 @@ test('the crossfader and the channel faders get finer with distance, like the te
   const xNear = Math.abs(move(xc, 60, 0, 30).xfader - 0.5);
   const xFar = Math.abs(move(xc, 60, 0, 38).xfader - 0.5);
   assert.ok(xNear > 0.05 && xFar > 0 && xFar < xNear * 0.2, `crossfader: ${xNear} near, ${xFar} far`);
-  const fNear = Math.abs(move(fc, 0, -40, 30).ch[0].fader - 0.8);
-  const fFar = Math.abs(move(fc, 0, -40, 38).ch[0].fader - 0.8);
+  const fNear = Math.abs(move(fc, 0, 40, 30).ch[0].fader - 1); // both channels start at 100%: pull it down
+  const fFar = Math.abs(move(fc, 0, 40, 38).ch[0].fader - 1);
   assert.ok(fNear > 0.05 && fFar < fNear * 0.2, `fader: ${fNear} near, ${fFar} far`);
   assert.ok(Math.abs(move(xc, 60, 0, 27).xfader - move(xc, 60, 0, 30).xfader) < 0.01, 'closer than the surface is not coarser');
+});
+
+// ---- holding a pinch: once captured, only a clear and lasting unpinch of that hand ends it
+test('a held pinch ignores depth noise: when the hand is rotated the 3D gap inflates, the image says still pinched', () => {
+  const p = mid(L.mixer.xfader);
+  const m = fresh();
+  let t = 0;
+  const go = (noisy) => {
+    const lm = hand(p.x, p.y);
+    const world = worldOf(lm, 0.15);
+    if (noisy) world[4] = { ...world[4], z: world[4].z + 0.09 };
+    return m.update([lm], (t += 1 / FPS), view, [world]);
+  };
+  go(false);
+  go(false);
+  assert.ok(go(false).active.has('xfader'), 'grabbed');
+  assert.ok(go(true).hands[0].pinchRatio > 0.6, 'the 3D reading says open');
+  for (let i = 0; i < 12; i++) assert.ok(go(true).active.has('xfader'), `still held through noisy frame ${i}`);
+});
+
+test('a single bad frame never lets go of a held pinch, a lasting opening does', () => {
+  const p = mid(L.mixer.xfader);
+  const m = fresh();
+  for (let i = 0; i < 6; i++) m.update([gapHand(p.x, p.y, 0.12)], i / FPS, view);
+  assert.ok(m.update([gapHand(p.x, p.y, 1.2)], 6 / FPS, view).active.has('xfader'), 'one wildly open frame');
+  assert.ok(m.update([gapHand(p.x, p.y, 0.12)], 7 / FPS, view).active.has('xfader'));
+  m.update([gapHand(p.x, p.y, 0.9)], 8 / FPS, view);
+  assert.equal(m.update([gapHand(p.x, p.y, 0.9)], 9 / FPS, view).active.has('xfader'), false, 'two open frames in a row');
+});
+
+test('a held slider waits for its hand: 0.3 s without a detection does not let go, and it carries on afterwards', () => {
+  const x = L.mixer.xfader;
+  const p = mid(x);
+  const m = fresh();
+  for (let i = 0; i < 4; i++) m.update([hand(p.x, p.y)], i / FPS, view);
+  let s;
+  for (let i = 4; i < 13; i++) s = m.update([], i / FPS, view); // 0.3 s of nothing
+  assert.ok(s.active.has('xfader'), 'still held');
+  s = m.update([hand(p.x, p.y)], 13 / FPS, view);
+  assert.ok(s.active.has('xfader'));
+  assert.ok(Math.abs(s.mixer.xfader - 0.5) < 0.01, 'and it did not jump');
+});
+
+test('a new pinch may start on the image gap when the 3D gap is only a little over the limit (a rotated hand), but not when it is far over', () => {
+  const p = mid(L.mixer.xfader);
+  const grabs = (zOffset) => {
+    const m = fresh();
+    let s;
+    for (let i = 0; i < 4; i++) {
+      const lm = hand(p.x, p.y);
+      const world = worldOf(lm, 0.15);
+      world[4] = { ...world[4], z: world[4].z + zOffset };
+      s = m.update([lm], i / FPS, view, [world]);
+    }
+    return s.active.has('xfader');
+  };
+  assert.equal(grabs(0), true, 'a plain pinch');
+  assert.equal(grabs(0.033), true, 'the 3D gap reads 0.35 (limit 0.27) but the image shows the fingers touching');
+  assert.equal(grabs(0.09), false, 'the 3D gap reads far over the limit: that is an open hand');
+});
+
+test('a small round switch right above the crossfader turns it off and on; off, the crossfader cannot be grabbed', () => {
+  const sw = L.mixer.xfadeSwitch;
+  const x = L.mixer.xfader;
+  assert.ok(sw.y1 < x.y0 && sw.cx > x.x0 && sw.cx < x.x1, 'above the crossfader');
+  assert.ok(sw.r > 4 && sw.r < 14, 'small');
+  assert.ok(sw.x0 > L.mixer.panel.x0 && sw.x1 < L.mixer.panel.x1);
+  assert.equal(controlName('xfadeSwitch'), 'CROSSFADER ON/OFF');
+  const m = fresh();
+  assert.equal(m.update([hand(sw.cx, sw.cy)], 0, view).mixer.xfadeOff, true, 'a pinch switches it off, once');
+  m.update([hand(sw.cx, sw.cy)], 2 / FPS, view);
+  assert.equal(m.update([hand(sw.cx, sw.cy)], 3 / FPS, view).mixer.xfadeOff, true, 'holding does not toggle again');
+  m.update([], 1, view);
+  m.update([], 1.5, view);
+  // switched off: a pinch on the crossfader grabs nothing and the value stays
+  const c = mid(x);
+  m.update([hand(c.x, c.y)], 2, view);
+  const s = m.update([hand(c.x + 30, c.y)], 2.05, view);
+  assert.equal(s.active.has('xfader'), false);
+  assert.equal(s.mixer.xfader, 0.5);
+  // and a poke on the switch turns it back on
+  const states = jab(m, sw.cx, sw.cy, { t0: 5 });
+  assert.equal(states.at(-1).mixer.xfadeOff, false, 'a poke toggles it');
+});
+
+test('the crossfader switch keeps a clear gap above the crossfader, and below the AIRDECK label', () => {
+  for (const [w, h] of [[1280, 720], [1920, 1080], [1024, 768]]) {
+    const l = layout(w, h);
+    const sw = l.mixer.xfadeSwitch;
+    assert.ok(l.mixer.xfader.y0 - sw.y1 >= h * 0.014, `${w}x${h}: gap ${l.mixer.xfader.y0 - sw.y1}`);
+    const labelY = l.mixer.panel.y0 + 0.856 * (l.mixer.panel.y1 - l.mixer.panel.y0);
+    assert.ok(sw.y0 - labelY >= h * 0.009, 'clear of the label');
+  }
 });

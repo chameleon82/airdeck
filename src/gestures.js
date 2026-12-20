@@ -17,7 +17,7 @@ export function sliderGain(cm, surfaceCm) {
   const far = Math.min(1, Math.max(0, (cm - surfaceCm) / FAR_OFFSET_CM));
   return SLIDER_FAR_GAIN ** far;
 }
-const LOST_GRACE_S = 0.15;
+const LOST_GRACE_S = 0.4; // a held control waits this long for its hand to be seen again (it never lets go because the model blinked)
 // A grab is sticky: once you hold a control it keeps following your hand through wobble in the tracking.
 const KNOB_LOST_GRACE_S = 0.6; // knobs survive a longer tracking dropout (twisting the wrist hides fingers)
 const RELEASE_FRAMES = 3; // ambiguous "fingers a bit open" frames in a row before a grab lets go...
@@ -27,6 +27,8 @@ const LOOSE_FRAMES = 8; // so relaxing the pinch a little is enough to release, 
 // A loose pinch (the other fingers straight: the thumb and index tips then rest further apart) reads higher than a firm one
 // and sits close to the release thresholds, so every grab remembers how tightly it was pinched (its lowest reading) and
 // its release thresholds sit that far above it instead of at the fixed values.
+const PINCH_START_3D = 1.5; // a new pinch may start on the image gap when the 3D gap is under this multiple of the limit...
+const PINCH_START_2D = 0.85; // ...and the image gap, scaled up by this, is under the limit
 const GRAB_HEADROOM = 0.22; // lets go when the reading rises this far above the grab's own firm level (if that is above the fixed threshold)
 const LOOSE_HEADROOM = 0.07;
 const APPLY_HEADROOM = 0.1;
@@ -131,7 +133,7 @@ export function controlName(id) {
   if ((m = /^cue(\d)$/.exec(id))) return `DECK ${'AB'[m[1]]} CUE`;
   if ((m = /^tempo(\d)$/.exec(id))) return `DECK ${'AB'[m[1]]} TEMPO`;
   if ((m = /^fader(\d)$/.exec(id))) return `CH${+m[1] + 1} FADER`;
-  return { xfader: 'CROSSFADER', curve: 'CURVE', 'm:list': 'TRACK LIST', 'm:up': 'PAGE UP', 'm:down': 'PAGE DOWN', 'm:close': 'CLOSE' }[id] ?? id;
+  return { xfader: 'CROSSFADER', xfadeSwitch: 'CROSSFADER ON/OFF', curve: 'CURVE', 'm:list': 'TRACK LIST', 'm:up': 'PAGE UP', 'm:down': 'PAGE DOWN', 'm:close': 'CLOSE' }[id] ?? id;
 }
 
 // Everything is laid out as fractions of the (mirrored) camera view. The mixer mirrors a DJM-250MK2:
@@ -226,6 +228,12 @@ export function layout(w, h) {
       meter: rect(0.39, 0.07, 0.61, 0.38),
       faders: CH_U.map((u) => rect(u - fw / pw, 0.65, u + fw / pw, 0.84)),
       xfader: rect(0.19, 0.915, 0.81, 0.965),
+      // a small round switch right above the crossfader: lit = the crossfader is on
+      xfadeSwitch: (() => {
+        const c = P(0.5, 0.884);
+        const r = Math.min(pw * 0.03, h * 0.0125);
+        return { x0: c.x - r, x1: c.x + r, y0: c.y - r, y1: c.y + r, cx: c.x, cy: c.y, r };
+      })(),
       curve: rect(0.4, 0.7, 0.6, 0.76),
     },
   };
@@ -256,6 +264,7 @@ export function buildControls(w, h, modal = false) {
   rectCtl('curve', 'toggle', L.mixer.curve, { key: 'sharp' });
   L.mixer.faders.forEach((rect, ch) => rectCtl(`fader${ch}`, 'fader', rect, { ch }));
   rectCtl('xfader', 'xfader', L.mixer.xfader, {});
+  rectCtl('xfadeSwitch', 'toggle', L.mixer.xfadeSwitch, { key: 'xfadeOff' });
   return c;
 }
 
@@ -331,6 +340,9 @@ export function analyzeHand(lm, w, h, margin = 0, world = null) {
   // Prefer the metric 3D landmarks: the flat image can't tell a thumb in front of the index from one touching it.
   const d3 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
   const pinchRatio = world ? d3(world[THUMB_TIP], world[INDEX_TIP]) / (d3(world[WRIST], world[MIDDLE_MCP]) || 1) : dist(p[THUMB_TIP], p[INDEX_TIP]) / size;
+  // The same gap measured in the image only: it does not suffer from the depth noise of the 3D landmarks (which is what
+  // inflates the reading when the hand is rotated), so a held pinch uses the smaller of the two.
+  const pinchRatio2d = dist(p[THUMB_TIP], p[INDEX_TIP]) / size;
   const point = {
     x: (p[THUMB_TIP].x + p[INDEX_TIP].x) / 2,
     y: (p[THUMB_TIP].y + p[INDEX_TIP].y) / 2,
@@ -361,7 +373,7 @@ export function analyzeHand(lm, w, h, margin = 0, world = null) {
   const chord = dist(p[INDEX_TIP], p[5]) / size;
   const crop = 1 / (1 - 2 * margin);
   const tipDepthCm = world ? (world[5].z - world[INDEX_TIP].z) * 100 : (((lm[5].z ?? 0) - (lm[INDEX_TIP].z ?? 0)) * w * crop / size) * PALM_CM;
-  return { lm, pinchRatio, point, palm, aim, pad, pointing, pointingLoose, chord, tipDepthCm, tip: p[INDEX_TIP], fingers: fingerShape(world ?? p), roll: palmAngle(p), reach: handReach(p, h, 1 - 2 * margin), points: p };
+  return { lm, pinchRatio, pinchRatio2d, point, palm, aim, pad, pointing, pointingLoose, chord, tipDepthCm, tip: p[INDEX_TIP], fingers: fingerShape(world ?? p), roll: palmAngle(p), reach: handReach(p, h, 1 - 2 * margin), points: p };
 }
 
 // Are the four fingers extended and held together? `gap` is the largest distance between neighbouring fingertips as a
@@ -586,12 +598,15 @@ export class GestureMapper {
         used.add(best);
         if (g.lostSince !== null && g.lostSince !== undefined && g.track === infos[best].track) this._resync(g, info, t); // back after a dropout: carry on from here, no jump
         g.lostSince = null;
-        const r = info.pinchRatio;
+        // Once a pinch is held, only this hand's own thumb-index gap decides when it ends, and only a clear, lasting opening
+        // does: the smaller of the 3D and the image gap (rotating the hand inflates the 3D one), and never on a single frame
+        // (a clearly open one needs a second to confirm it).
+        const r = Math.min(info.pinchRatio, info.pinchRatio2d ?? info.pinchRatio);
         g.base = g.base === undefined ? r : Math.min(g.base + BASE_CREEP, r);
         const off = Math.min(RELEASE_MAX, Math.max(this.pinchOff, g.base + GRAB_HEADROOM));
         if (r >= off) {
           g.openFrames = (g.openFrames ?? 0) + 1;
-          if (r >= off * HARD_OPEN || g.openFrames >= RELEASE_FRAMES) {
+          if ((r >= off * HARD_OPEN && g.openFrames >= 2) || g.openFrames >= RELEASE_FRAMES) {
             used.delete(best); // this hand is free again
             this._released(g, t, `fingers opened (${r.toFixed(2)}, lets go above ${off.toFixed(2)})`);
             return false;
@@ -627,7 +642,7 @@ export class GestureMapper {
 
     // fresh pinches grab whichever control they land on
     infos.forEach((info, i) => {
-      if (used.has(i) || !info.active || info.pinchRatio >= this.pinchOn) return;
+      if (used.has(i) || !info.active || info.pinchStart >= this.pinchOn) return;
       const tr = info.track;
       if (this._lockout.has(tr.id)) return; // still holding the pinch that was there when the browser opened or closed
       if (t - (tr.touchT ?? -Infinity) < TOUCH_SETTLE_S) {
@@ -912,10 +927,14 @@ export class GestureMapper {
       const k = this._sideScale(tr.side);
       if (k) {
         info.pinchRatio *= k.pinch;
+        info.pinchRatio2d *= k.pinch;
         info.reach *= k.reach;
         info.fingers = { ...info.fingers, gap: info.fingers.gap * k.flat };
       }
       info.rollScale = k?.roll ?? 1;
+      // The reading a NEW pinch is judged by: the 3D gap, or (when that is only a little over the limit, as it is when the
+      // hand is rotated and the depth is off) the image gap if that clearly says the fingers touch.
+      info.pinchStart = info.pinchRatio < this.pinchOn * PINCH_START_3D ? Math.min(info.pinchRatio, info.pinchRatio2d / PINCH_START_2D) : info.pinchRatio;
       tr.raw = info.aim;
       const dtPrev = tr.seen === undefined ? 0 : t - tr.seen;
       // a pointer stays a pointer while its finger curls for a click
@@ -934,7 +953,7 @@ export class GestureMapper {
       tr.pad = { x: tr.px.filter(info.pad.x, t), y: tr.py.filter(info.pad.y, t) }; // where a flat hand touches
       tr.wasPinching = tr.isPinching ?? false; // as of the previous frame
       tr.isPinching = info.pinchRatio < this.pinchOff;
-      tr.pinchFrames = info.pinchRatio < this.pinchOn ? (tr.pinchFrames ?? 0) + 1 : 0;
+      tr.pinchFrames = info.pinchStart < this.pinchOn ? (tr.pinchFrames ?? 0) + 1 : 0;
       if (info.pinchRatio > OPEN_RATIO) {
         tr.openAim = tr.p;
         tr.openT = t;
@@ -976,6 +995,7 @@ export class GestureMapper {
     let bestScore = 1;
     for (const c of this._controls) {
       if (!accept(c) || (gesture && !c.by.includes(gesture))) continue;
+      if (c.id === 'xfader' && this.mixer.xfadeOff) continue; // switched off: it can't be grabbed
       const s = hitScore(c, pt, pad);
       if (s < bestScore) {
         bestScore = s;

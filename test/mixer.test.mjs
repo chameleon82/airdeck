@@ -53,3 +53,8 @@ test('defaultMixer gives independent channels', () => {
   m.ch[0].hi = 0;
   assert.equal(m.ch[1].hi, 0.5);
 });
+
+test('with the crossfader switched off both channels play at their faders, wherever it is', () => {
+  for (const x of [0, 0.3, 0.5, 1]) assert.deepEqual(crossfadeGains(x, { xfadeOff: true }), [1, 1]);
+  assert.deepEqual(crossfadeGains(0, { xfadeOff: false }), [1, 0]);
+});

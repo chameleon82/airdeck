@@ -118,3 +118,11 @@ test('a very long track name is cut with an ellipsis instead of overflowing', ()
   assert.ok(out[0].endsWith('…'));
   assert.ok(out[0].length * 8 <= w - 16 + 8, `${out[0].length} chars for ${w}px`);
 });
+
+test('the crossfader switch draws lit and dark, with and without a highlight, without throwing', () => {
+  const g = fakeContext();
+  const sw = layout(1280, 720).mixer.xfadeSwitch;
+  skin.drawRoundSwitch(g, sw, { on: true });
+  skin.drawRoundSwitch(g, sw, { on: false, highlight: 'hover' });
+  assert.ok(g.stats.calls > 10);
+});

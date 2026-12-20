@@ -311,7 +311,7 @@ function mixerPanel(g, L, u) {
   hSlot(g, x.x0, x.x1, yc, u, { ticks: 10, major: 5, tickGap: (x.y1 - x.y0) / 2 + 2 * u, tickLen: 4 * u });
   text(g, 'A', x.x0 - 16 * u, yc, 13 * u, { weight: '700' });
   text(g, 'B', x.x1 + 16 * u, yc, 13 * u, { weight: '700' });
-  text(g, 'AIRDECK', X(0.5), Y(0.868), 12 * u, { weight: '800', color: 'rgba(255,255,255,0.8)', spacing: 2 });
+  text(g, 'AIRDECK', X(0.5), Y(0.856), 12 * u, { weight: '800', color: 'rgba(255,255,255,0.8)', spacing: 2 });
 }
 
 // ---------------------------------------------------------------- dynamic parts
@@ -462,6 +462,28 @@ export function drawKey(g, rect, label, { on, highlight = null }) {
   g.restore();
   text(g, label, rect.x0 + w / 2, rect.y0 + h * 0.68, Math.max(7, h * 0.3), { spacing: 1 });
   glow(g, highlight, () => rr(g, rect.x0 - 2, rect.y0 - 2, w + 4, h + 4, 7));
+}
+
+// A small round switch with a lamp: lit green = on (the crossfader on its own switch).
+export function drawRoundSwitch(g, c, { on, highlight = null }) {
+  const { cx, cy, r } = c;
+  g.save();
+  shadow(g, 'rgba(0,0,0,0.7)', 4, 2);
+  circ(g, cx, cy, r);
+  g.fillStyle = lin(g, 0, cy - r, 0, cy + r, [[0, '#5a5d64'], [1, '#202227']]);
+  g.fill();
+  g.restore();
+  circ(g, cx, cy, r);
+  g.strokeStyle = 'rgba(255,255,255,0.25)';
+  g.lineWidth = 1;
+  g.stroke();
+  g.save();
+  if (on) shadow(g, '#4cff8a', 8);
+  circ(g, cx, cy, r * 0.5);
+  g.fillStyle = on ? '#4cff8a' : '#1a2a20';
+  g.fill();
+  g.restore();
+  glow(g, highlight, () => circ(g, cx, cy, r + 3));
 }
 
 // LED level meter: three columns (channel 1, output, channel 2), `lit` = number of lit segments of 12 for each.

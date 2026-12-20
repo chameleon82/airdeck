@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { layout } from './gestures.js';
 import { HandPainter, pressureColor } from './handdraw.js';
 import { meterSegments } from './mixer.js';
-import { drawBackground, drawKnob, drawCap, drawStartStop, drawKey, drawMeter, drawWaveforms, drawEject, drawDeckDisplay, drawBrowser, setLite, isLite } from './skin.js';
+import { drawBackground, drawKnob, drawCap, drawStartStop, drawKey, drawMeter, drawRoundSwitch, drawWaveforms, drawEject, drawDeckDisplay, drawBrowser, setLite, isLite } from './skin.js';
 
 // `cover`: the track's picture (drawable), shown on the record's label instead of the plain orange-red one
 function makePlatterTexture(cover = null) {
@@ -202,12 +202,17 @@ export class Stage {
     if (this.center === 'wave') drawWaveforms(g, L.mixer.meter, [0, 1].map((i) => ({ wave: decks[i]?.wave, time: decks[i]?.time ?? 0, speed: decks[i]?.speed, beat: this.showBpm ? decks[i]?.beat : null, color: i === 0 ? '#5ad1ff' : '#ffb347' })));
     else drawMeter(g, L.mixer.meter, [levels?.ch[0], levels?.master, levels?.ch[1]].map((db) => meterSegments(db ?? -90, 12)));
     L.mixer.faders.forEach((f, ch) => {
-      const v = mixer?.ch[ch].fader ?? 0.8;
+      const v = mixer?.ch[ch].fader ?? 1;
       draw(`fader${ch}`, () => drawCap(g, (f.x0 + f.x1) / 2, f.y1 - v * (f.y1 - f.y0), (f.x1 - f.x0) * 0.85, 26 * u, true, mark(`fader${ch}`)));
     });
     draw('curve', () => drawKey(g, L.mixer.curve, mixer?.sharp ? 'SHARP' : 'SMOOTH', { on: mixer?.sharp, highlight: mark('curve') }));
     const x = L.mixer.xfader;
-    draw('xfader', () => drawCap(g, x.x0 + (mixer?.xfader ?? 0.5) * (x.x1 - x.x0), (x.y0 + x.y1) / 2, 18 * u, x.y1 - x.y0, false, mark('xfader')));
+    draw('xfadeSwitch', () => drawRoundSwitch(g, L.mixer.xfadeSwitch, { on: !mixer?.xfadeOff, highlight: mark('xfadeSwitch') }));
+    draw('xfader', () => {
+      if (mixer?.xfadeOff) g.globalAlpha = 0.3; // switched off: the cap is dimmed
+      drawCap(g, x.x0 + (mixer?.xfader ?? 0.5) * (x.x1 - x.x0), (x.y0 + x.y1) / 2, 18 * u, x.y1 - x.y0, false, mixer?.xfadeOff ? null : mark('xfader'));
+      g.globalAlpha = 1;
+    });
 
     // decks
     L.decks.forEach((d, i) => {

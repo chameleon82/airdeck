@@ -10,8 +10,9 @@ export function defaultMixer() {
   return {
     xfader: 0.5, // 0 = deck A, 1 = deck B
     sharp: false, // crossfader curve: false = smooth cut, true = sharp (scratch) cut
+    xfadeOff: false, // true: the crossfader is switched off, both channels play at their faders
     master: 0.7,
-    ch: [0, 1].map(() => ({ fader: 0.8, trim: 0.5, hi: 0.5, mid: 0.5, lo: 0.5, color: 0.5 })),
+    ch: [0, 1].map(() => ({ fader: 1, trim: 0.5, hi: 0.5, mid: 0.5, lo: 0.5, color: 0.5 })),
   };
 }
 
@@ -28,7 +29,8 @@ export const dbToGain = (db) => 10 ** (db / 20);
 
 // Crossfader: smooth = both full in the middle and the far side cut linearly over half the travel;
 // sharp = full everywhere and cut only in the last 5% of travel.
-export function crossfadeGains(x, { sharp = false } = {}) {
+export function crossfadeGains(x, { sharp = false, xfadeOff = false } = {}) {
+  if (xfadeOff) return [1, 1];
   const k = sharp ? 20 : 2;
   return [Math.min(1, k * (1 - x)), Math.min(1, k * x)];
 }
