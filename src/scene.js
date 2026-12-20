@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { layout } from './gestures.js';
 import { HandPainter, pressureColor } from './handdraw.js';
 import { meterSegments } from './mixer.js';
-import { drawBackground, drawKnob, drawCap, drawStartStop, drawKey, drawMeter, drawRoundSwitch, drawWaveforms, drawEject, drawDeckDisplay, drawBrowser, setLite, isLite } from './skin.js';
+import { drawBackground, drawKnob, drawCap, drawStartStop, drawKey, drawTimeReadout, drawMeter, drawRoundSwitch, drawWaveforms, drawEject, drawDeckDisplay, drawBrowser, setLite, isLite } from './skin.js';
 
 // `cover`: the track's picture (drawable), shown on the record's label instead of the plain orange-red one
 function makePlatterTexture(cover = null) {
@@ -311,6 +311,7 @@ export class Stage {
 
       draw(`play${i}`, () => drawStartStop(g, d.play, { on: playing?.[i], pressed: state?.active.has(`play${i}`), highlight: mark(`play${i}`) }));
       draw(`eject${i}`, () => drawEject(g, d.eject, { pressed: state?.active.has(`eject${i}`), highlight: mark(`eject${i}`) }));
+      draw(`time${i}`, () => drawTimeReadout(g, d.time, { time: decks[i]?.time ?? 0, duration: decks[i]?.duration ?? 0, remaining: decks[i]?.remaining ?? true, highlight: mark(`time${i}`) }));
       draw(`cue${i}`, () => drawKey(g, d.cue, 'CUE', { on: false, highlight: mark(`cue${i}`) }));
       draw(`mode${i}`, () => drawKey(g, d.mode, vinyl ? 'VINYL' : 'BEND', { on: vinyl, highlight: mark(`mode${i}`) }));
 

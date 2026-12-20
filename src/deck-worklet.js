@@ -22,6 +22,11 @@ class DeckProcessor extends AudioWorkletProcessor {
         this.pos = Math.min(Math.max(0, data.pos), Math.max(0, this.len - 1));
         this.rate = 0; // from a standstill: nothing carries on from the old position
       } else if (data.type === 'ctrl') {
+        // after the track has ended the deck stays stopped until the page has seen it: an older "playing" must not restart it
+        if (this.ended) {
+          if (!data.playing) this.ended = false;
+          else data = { ...data, playing: false };
+        }
         this.grabbed = data.grabbed;
         this.jogRate = data.jogRate;
         this.pitch = data.pitch;
@@ -46,17 +51,37 @@ class DeckProcessor extends AudioWorkletProcessor {
 
     const left = this.ch[0];
     const right = this.ch[1] || left;
+    let finished = false;
     for (let i = 0; i < n; i++) {
       const r = r0 + ((r1 - r0) * i) / n;
       let p = this.pos;
       const i0 = Math.floor(p);
       const f = p - i0;
-      const a = ((i0 % this.len) + this.len) % this.len;
-      const b = (a + 1) % this.len;
+      const a = Math.min(this.len - 1, Math.max(0, i0));
+      const b = Math.min(this.len - 1, a + 1);
       out[0][i] = left[a] + (left[b] - left[a]) * f;
       if (out[1]) out[1][i] = right[a] + (right[b] - right[a]) * f;
       p += r;
-      this.pos = ((p % this.len) + this.len) % this.len;
+      if (p >= this.len) {
+        if (this.grabbed) p = this.len - 1; // a hand holding the record at the very end keeps it there
+        else {
+          // the track has played to its end: stop, and be ready at the beginning
+          finished = true;
+          p = 0;
+          for (let j = i + 1; j < n; j++) {
+            out[0][j] = 0;
+            if (out[1]) out[1][j] = 0;
+          }
+        }
+      } else if (p < 0) p = 0; // scratched back past the start: it stops there
+      this.pos = p;
+      if (finished) break;
+    }
+    if (finished) {
+      this.ended = true;
+      this.playing = false;
+      this.rate = 0;
+      this.port.postMessage({ type: 'ended' });
     }
 
     if (++this.blocks % 6 === 0) {

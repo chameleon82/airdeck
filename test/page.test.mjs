@@ -135,3 +135,10 @@ test('the first screen explains the three steps, and music can be chosen before 
   assert.match(main, /if \(chosenTracks\) music\.setTracks\(chosenTracks\)/);
   assert.match(main, /music\?\.setTracks\(tracks\)/);
 });
+
+test('the time readout switches between remaining and elapsed from hands, mouse and touch', () => {
+  const main = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  assert.match(main, /state\.presses\.time\[i\]\) timeRemaining\[i\] = !timeRemaining\[i\]/);
+  assert.match(main, /hit\?\.kind === 'time'\) timeRemaining\[hit\.deck\] = !timeRemaining\[hit\.deck\]/);
+  assert.match(main, /const timeRemaining = \[true, true\]/);
+});

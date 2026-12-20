@@ -121,6 +121,10 @@ Releasing, or lifting your hand, lets go at once (a held record survives one or 
 
 **Camera view over the buttons.** The camera view (menu → Camera view) sits in the bottom-right corner, on top of part of deck B. While one of your hands (its cursor, its touch point or its index fingertip) is over it, or within a few centimetres of it, it fades almost out so the buttons under it show and work as usual; it comes back when the hand leaves. It also lets mouse clicks and taps through.
 
+**Nothing plays by itself, and tracks end.** AirDeck starts silent: the two demo loops are loaded but stopped until you press START/STOP. When a track plays to its end it **stops and goes back to the beginning**, ready to play again (it does not loop); scratching backwards past the start stops at the start.
+
+**Time readout.** Under each deck's key row a small readout shows how much of the track is left (`REMAIN -3:12`, turning red in the last 30 seconds). Click it (point and click, pinch, mouse or tap) to switch to how much has played (`ELAPSED 1:45`) and back. It is track time, not corrected for the tempo slider.
+
 **Why did it let go?** With Hints ticked, a line at the top says why the last grab ended, for four seconds: `fingers opened (0.52, lets go above 0.40)`, `pinch relaxed`, `hand out of range (45 cm)` or `the camera lost the hand`. If a control keeps slipping away, that tells which it is.
 
 ## Gestures

@@ -52,6 +52,8 @@ function fit() {
   inset.height = Math.round((inset.width * vh) / vw); // keep the inset in the camera's aspect ratio
 }
 
+const timeRemaining = [true, true]; // per deck: the time readout shows what is left (true) or what has played (false)
+
 // CUE: stop and return to the start
 function cueDeck(i) {
   audio.decks[i].cue();
@@ -107,13 +109,12 @@ async function start() {
   stage.setQuality('low'); // always the light drawing mode: lower resolution, no blurred glows, overlay at ~30 fps
   say(
     chosenTracks?.length
-      ? `${chosenTracks.length} tracks ready. Point at EJECT under a deck and click (curl your fingertip toward the camera) to pick one. The demo loops are playing meanwhile.`
-      : 'Playing the two demo loops. To play your own music: open the ☰ menu (bottom left), choose “Music folder…”, then click EJECT on a deck.',
+      ? `${chosenTracks.length} tracks ready. Point at EJECT under a deck and click (curl your fingertip toward the camera) to pick one. Two demo loops are loaded; press START/STOP on a deck to hear them.`
+      : 'Two demo loops are loaded; press START/STOP on a deck to hear them. To play your own music: open the ☰ menu (bottom left), choose “Music folder…”, then click EJECT on a deck.',
     14000,
   );
   addEventListener('resize', fit);
   addEventListener('orientationchange', () => setTimeout(fit, 300)); // phones report the new size a moment late
-  togglePlay(0);
   requestAnimationFrame(loop);
 }
 
@@ -134,6 +135,7 @@ function loop(now) {
       if (state.presses.eject[i]) music.openFor(i);
       if (state.presses.play[i]) togglePlay(i);
       if (state.presses.cue[i]) cueDeck(i);
+      if (state.presses.time[i]) timeRemaining[i] = !timeRemaining[i];
       deck.control({ grabbed: state.grabbed[i], jogRate: state.jogRate[i], pitch: state.pitch[i], nudge: state.nudge[i], drag: state.drag[i] });
     });
     mixer.apply(state.mixer);
@@ -162,7 +164,7 @@ function loop(now) {
     playing: decks.map((d) => d.playing),
     modes: mapper.platterMode,
     levels: mixer.levels(),
-    decks: decks.map((d) => ({ title: d.title, loading: d.loading, error: d.error, justLoaded: now - d.loadedAt < 2500, bpm: d.bpm, bpmExact: d.bpmExact, wave: d.wave, time: d.time, beat: d.beat, speed: d.playing ? d.rate : 1 + (state?.pitch[decks.indexOf(d)] ?? 0) })),
+    decks: decks.map((d) => ({ title: d.title, loading: d.loading, error: d.error, justLoaded: now - d.loadedAt < 2500, bpm: d.bpm, bpmExact: d.bpmExact, wave: d.wave, time: d.time, duration: d.duration, remaining: timeRemaining[decks.indexOf(d)], beat: d.beat, speed: d.playing ? d.rate : 1 + (state?.pitch[decks.indexOf(d)] ?? 0) })),
     browser: browserView,
   });
   drawMs += 0.1 * (performance.now() - drawStart - drawMs);
@@ -613,6 +615,7 @@ overlayEl.addEventListener('pointerdown', (e) => {
   const hit = music.tapDevice(e.offsetX, e.offsetY); // a click or tap on EJECT / START-STOP
   if (hit?.kind === 'play') togglePlay(hit.deck);
   if (hit?.kind === 'cue') cueDeck(hit.deck);
+  if (hit?.kind === 'time') timeRemaining[hit.deck] = !timeRemaining[hit.deck];
   else if (hit?.kind === 'mode') mapper.toggleMode(hit.deck);
 });
 overlayEl.addEventListener('pointermove', (e) => music?.pointerMove(e.offsetX, e.offsetY));

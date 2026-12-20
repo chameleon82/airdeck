@@ -464,6 +464,32 @@ export function drawKey(g, rect, label, { on, highlight = null }) {
   glow(g, highlight, () => rr(g, rect.x0 - 2, rect.y0 - 2, w + 4, h + 4, 7));
 }
 
+// m:ss for a time in seconds (never negative)
+export function formatTime(sec) {
+  const s = Math.max(0, Math.floor(sec));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+// The time readout of a deck: how much of the track is left ("-3:12", the default) or has played ("1:45"); a click
+// switches. It turns red when less than half a minute is left.
+export function drawTimeReadout(g, rect, { time, duration, remaining, highlight = null }) {
+  const w = rect.x1 - rect.x0;
+  const h = rect.y1 - rect.y0;
+  rr(g, rect.x0, rect.y0, w, h, 5);
+  g.fillStyle = '#07080a';
+  g.fill();
+  g.strokeStyle = 'rgba(255,255,255,0.16)';
+  g.lineWidth = 1;
+  g.stroke();
+  const left = Math.max(0, duration - time);
+  const low = duration > 0 && left < 30;
+  const label = remaining ? 'REMAIN' : 'ELAPSED';
+  const value = duration > 0 ? (remaining ? `-${formatTime(left)}` : formatTime(time)) : '--:--';
+  text(g, label, rect.x0 + 8, rect.y0 + h / 2, Math.max(6, h * 0.28), { align: 'left', color: 'rgba(255,255,255,0.45)', spacing: 0.8 });
+  text(g, value, rect.x1 - 8, rect.y0 + h / 2 + 0.5, Math.max(9, h * 0.62), { align: 'right', weight: '700', color: low ? '#ff6b6b' : '#ffb347', spacing: 0.5 });
+  glow(g, highlight, () => rr(g, rect.x0 - 2, rect.y0 - 2, w + 4, h + 4, 7));
+}
+
 // A small round switch with a lamp: lit green = on (the crossfader on its own switch).
 export function drawRoundSwitch(g, c, { on, highlight = null }) {
   const { cx, cy, r } = c;

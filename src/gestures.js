@@ -134,6 +134,7 @@ export function controlName(id) {
   if ((m = /^play(\d)$/.exec(id))) return `DECK ${'AB'[m[1]]} START/STOP`;
   if ((m = /^eject(\d)$/.exec(id))) return `DECK ${'AB'[m[1]]} EJECT`;
   if ((m = /^cue(\d)$/.exec(id))) return `DECK ${'AB'[m[1]]} CUE`;
+  if ((m = /^time(\d)$/.exec(id))) return `DECK ${'AB'[m[1]]} TIME (remaining / elapsed)`;
   if ((m = /^tempo(\d)$/.exec(id))) return `DECK ${'AB'[m[1]]} TEMPO`;
   if ((m = /^fader(\d)$/.exec(id))) return `CH${+m[1] + 1} FADER`;
   return { xfader: 'CROSSFADER', xfadeSwitch: 'CROSSFADER ON/OFF', curve: 'CURVE', 'm:list': 'TRACK LIST', 'm:up': 'PAGE UP', 'm:down': 'PAGE DOWN', 'm:close': 'CLOSE' }[id] ?? id;
@@ -187,6 +188,8 @@ export function layout(w, h) {
       pointer: { shift: h * 0.865 - h * 0.47, limit: h * 0.865 - h * 0.06 - h * 0.05, maxY: h * 0.865 + h * 0.04 },
       // VINYL / BEND mode key, on the other side of START/STOP from EJECT
       mode: { x0: cueX1 - 2 * keyW - gap, x1: cueX1 - keyW - gap, ...keyY },
+      // the time readout under the key row: how much of the track is left (or has played); a click switches it
+      time: { x0: cx - (section.x1 - section.x0) * 0.17, x1: cx + (section.x1 - section.x0) * 0.17, y0: h * 0.917, y1: h * 0.943 },
       // CUE: stops the deck and returns the track to its cue point (the start), just left of START/STOP
       cue: { x0: cueX1 - keyW, x1: cueX1, ...keyY },
       eject: { x0: cx + h * 0.06 + gap, x1: cx + h * 0.06 + gap + keyW, ...keyY },
@@ -248,7 +251,7 @@ export function buildControls(w, h, modal = false) {
   const c = [];
   // `by` says which gestures can use a control: the pinch drives the continuous controls (tempo, knobs, faders), the
   // pointer (a finger poke) drives the buttons; the track browser and the mixer's two keys take either.
-  const BY = { knob: ['pinch'], tempo: ['pinch'], fader: ['pinch'], xfader: ['pinch'], play: ['pointer'], eject: ['pointer'], cue: ['pointer'], mode: ['pointer'], toggle: ['pinch', 'pointer'], mbutton: ['pinch', 'pointer'], list: ['pinch', 'pointer'] };
+  const BY = { knob: ['pinch'], tempo: ['pinch'], fader: ['pinch'], xfader: ['pinch'], play: ['pointer'], eject: ['pointer'], cue: ['pointer'], time: ['pointer', 'pinch'], mode: ['pointer'], toggle: ['pinch', 'pointer'], mbutton: ['pinch', 'pointer'], list: ['pinch', 'pointer'] };
   const rectCtl = (id, kind, rect, extra) => c.push({ id, kind, rect, by: BY[kind], ...extra });
   if (modal) {
     // while the track browser is open only it reacts: its buttons first, then the list
@@ -261,6 +264,7 @@ export function buildControls(w, h, modal = false) {
     rectCtl(`play${i}`, 'play', d.play, { deck: i });
     rectCtl(`eject${i}`, 'eject', d.eject, { deck: i });
     rectCtl(`cue${i}`, 'cue', d.cue, { deck: i });
+    rectCtl(`time${i}`, 'time', d.time, { deck: i });
     rectCtl(`mode${i}`, 'mode', d.mode, { deck: i });
     rectCtl(`tempo${i}`, 'tempo', d.tempo, { deck: i });
   });
@@ -557,7 +561,7 @@ export class GestureMapper {
       if (!info || info.pinchRatio >= this.pinchOn) this._lockout.delete(id);
     }
     const used = new Set();
-    const presses = { play: [false, false], eject: [false, false], cue: [false, false], mode: [false, false] };
+    const presses = { play: [false, false], eject: [false, false], cue: [false, false], time: [false, false], mode: [false, false] };
 
     // pokes (the pointer-finger "click"): fire whatever is under the fingertip from before it jabbed forward
     const pokes = this._detectPokes(infos, t, m);
@@ -677,6 +681,8 @@ export class GestureMapper {
         presses.eject[ctl.deck] = true;
       } else if (ctl.kind === 'cue') {
         presses.cue[ctl.deck] = true;
+      } else if (ctl.kind === 'time') {
+        presses.time[ctl.deck] = true;
       } else if (ctl.kind === 'mbutton') {
         this._ui.presses.push(ctl.key);
       } else if (ctl.kind === 'list') {
@@ -827,6 +833,9 @@ export class GestureMapper {
         break;
       case 'cue':
         presses.cue[ctl.deck] = true;
+        break;
+      case 'time':
+        presses.time[ctl.deck] = true;
         break;
       case 'mode':
         this.toggleMode(ctl.deck);

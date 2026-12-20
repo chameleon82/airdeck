@@ -126,3 +126,17 @@ test('the crossfader switch draws lit and dark, with and without a highlight, wi
   skin.drawRoundSwitch(g, sw, { on: false, highlight: 'hover' });
   assert.ok(g.stats.calls > 10);
 });
+
+test('formatTime gives m:ss, and the time readout draws remaining, elapsed, low and empty without throwing', () => {
+  assert.equal(skin.formatTime(0), '0:00');
+  assert.equal(skin.formatTime(65.9), '1:05');
+  assert.equal(skin.formatTime(3725), '62:05');
+  assert.equal(skin.formatTime(-4), '0:00');
+  const g = fakeContext();
+  const r = layout(1280, 720).decks[0].time;
+  skin.drawTimeReadout(g, r, { time: 100, duration: 300, remaining: true });
+  skin.drawTimeReadout(g, r, { time: 100, duration: 300, remaining: false, highlight: 'hover' });
+  skin.drawTimeReadout(g, r, { time: 290, duration: 300, remaining: true });
+  skin.drawTimeReadout(g, r, { time: 0, duration: 0, remaining: true });
+  assert.ok(g.stats.calls > 20);
+});

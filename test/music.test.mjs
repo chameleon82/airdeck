@@ -216,3 +216,10 @@ test('tapping CUE on the device is reported for the caller, and does not open th
   assert.deepEqual(c.tapDevice(...mid(d[1].cue)), { kind: 'cue', deck: 1 });
   assert.equal(c.open, false);
 });
+
+test('tapping the time readout on the device is reported (to switch remaining / elapsed)', () => {
+  const { c } = controller();
+  const d = layout(W, H).decks;
+  assert.deepEqual(c.tapDevice(...mid(d[0].time)), { kind: 'time', deck: 0 });
+  assert.equal(c.open, false);
+});

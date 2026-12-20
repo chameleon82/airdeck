@@ -10,7 +10,12 @@ export class Deck {
     this.node = new AudioWorkletNode(ctx, 'deck', { outputChannelCounts: [2] });
     this.node.connect(out);
     this.node.port.onmessage = ({ data }) => {
-      if (data.type === 'pos') {
+      if (data.type === 'ended') {
+        // the track played to its end: stopped and back at the start, ready to play again
+        this.pos = 0;
+        this.posAt = performance.now();
+        this.setPlaying(false);
+      } else if (data.type === 'pos') {
         this.pos = data.pos;
         this.rate = data.rate;
         this.posAt = performance.now();
@@ -20,6 +25,7 @@ export class Deck {
     this.pos = 0; // samples (last reported by worklet)
     this.posAt = 0; // when it was reported
     this.cuePoint = 0; // seconds: where CUE returns to
+    this.duration = 0; // seconds: the loaded track's length
     this.wave = null; // the loaded track's waveform overview (see waveform.js), for the centre display
     this.rate = 0;
     this.playing = false;
@@ -42,6 +48,7 @@ export class Deck {
     }
     this.sampleRate = buffer.sampleRate;
     this.wave = computePeaks(channels, buffer.sampleRate); // before the channels are handed over to the worklet
+    this.duration = channels[0].length / buffer.sampleRate;
     this.pos = 0;
     this.node.port.postMessage(
       { type: 'load', channels },

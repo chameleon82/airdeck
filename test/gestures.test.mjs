@@ -2337,3 +2337,22 @@ test('a forward push that slides sideways (more than before the push) still clic
   // a big sweep across the screen while pushing is still not a click
   assert.deepEqual(picksOf(jab(browserMapper(), listX, rowY(2), { driftY: 230 })), []);
 });
+
+test('each deck has a time readout between the key row and the display strip; a poke or a pinch switches it, once', () => {
+  for (const [w, h] of [[1280, 720], [1024, 768], [640, 360]]) {
+    for (const d of layout(w, h).decks) {
+      assert.ok(d.time.y0 > d.play.y1 || d.time.y0 > d.cue.y1, 'below the keys');
+      assert.ok(d.time.y1 < d.display.y0, 'above the display strip');
+      assert.ok(d.time.x0 >= d.section.x0 && d.time.x1 <= d.section.x1, 'inside the section');
+      assert.ok(d.time.x1 - d.time.x0 > h * 0.15 && d.time.y1 - d.time.y0 > h * 0.02, 'big enough to read and hit');
+    }
+  }
+  const p = mid(A.time);
+  const states = jab(fresh(), p.x, p.y);
+  assert.equal(states.flatMap((s) => s.presses.time).filter(Boolean).length, 1, 'a poke');
+  assert.deepEqual(states.find((s) => s.presses.time.some(Boolean)).presses.time, [true, false]);
+  const m = fresh();
+  assert.deepEqual(m.update([hand(p.x, p.y)], 0, view).presses.time, [true, false], 'a pinch');
+  assert.deepEqual(m.update([hand(p.x, p.y)], 1 / FPS, view).presses.time, [false, false], 'held: not again');
+  assert.equal(controlName('time1'), 'DECK B TIME (remaining / elapsed)');
+});
