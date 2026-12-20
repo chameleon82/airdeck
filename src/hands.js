@@ -1,10 +1,9 @@
 // Webcam + MediaPipe Hand Landmarker.
-// MediaPipe Tasks Vision builds the page can use. The newer one is tried first: it is the current stable release,
-// has the same HandLandmarker API, and is the one more likely to work on phone GPUs. The older one stays selectable
-// (and is the automatic fallback if the newer one can't be loaded).
-export const ENGINES = ['1.5.0', '0.10.21'];
-const mpBase = (version) => `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${version}`;
-const MODEL_URL =
+// MediaPipe Tasks Vision: the current stable release (the Feb-2025 0.10.21 was slower, about 15 against 20 fps on a
+// phone, and is no longer supported here).
+export const MP_VERSION = '1.5.0';
+export const MP_BASE = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VERSION}`;
+export const MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
 
 export const HAND_CONNECTIONS = [
@@ -16,10 +15,12 @@ export const HAND_CONNECTIONS = [
   [0, 17],
 ];
 
-const isCoarse = () => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+export const HAND_OPTIONS = { numHands: 2, minHandDetectionConfidence: 0.5, minHandPresenceConfidence: 0.5, minTrackingConfidence: 0.5 };
+
+export const isCoarse = () => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 const NO_FRAME_SIGNAL_MS = 33; // without any new-frame signal from the browser, detect at most every ~30 fps
 
-// Which detector setups to try, in order. `pref` is 'auto' | 'gpu' | 'gpu-canvas' | 'cpu'. A setup is a backend plus
+// Which detector setups to try, in order. `pref` is 'auto' | 'gpu' | 'cpu' (anything else counts as 'auto'). A setup is a backend plus
 // whether each camera frame is first copied into a canvas (`canvas`). The GPU backend is fast but on some phones
 // it returns nothing when fed the <video> element directly (its video-to-texture upload comes back blank), so on
 // phones 'auto' feeds it from a canvas, and a self-check (see HandTracker) drops it for CPU if it still sees no hands
@@ -32,7 +33,6 @@ export function delegateOrder(pref, coarse, verdict = null) {
   const cpu = { delegate: 'CPU', canvas: false, gl: false };
   if (pref === 'cpu') return [cpu];
   if (pref === 'gpu') return [gpu(false), cpu];
-  if (pref === 'gpu-canvas') return [gpu(true), cpu];
   if (!coarse) return [gpu(false), cpu];
   return verdict === 'bad' ? [cpu] : [gpu(true), cpu];
 }
@@ -40,11 +40,26 @@ export function delegateOrder(pref, coarse, verdict = null) {
 const VERIFY_EVERY_MS = 3000; // while the GPU backend has found no hands, test a frame with the CPU one this often
 const VERIFY_MAX = 20; // ...at most this many times (about a minute), then assume nobody is in front of the camera
 
+// Open the front camera into the <video>. Phones get a lighter stream: they also have to run the hand model.
+export async function startCamera(video) {
+  const stream = await navigator.mediaDevices.getUserMedia({
+    video: isCoarse()
+      ? { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 30 }, facingMode: 'user' }
+      : { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 }, facingMode: 'user' },
+    audio: false,
+  });
+  // Some devices (mostly phones) can zoom out: use the widest view so hands near the edges stay in frame.
+  const track = stream.getVideoTracks()[0];
+  const zoom = track.getCapabilities?.().zoom;
+  if (zoom) await track.applyConstraints({ advanced: [{ zoom: zoom.min }] }).catch(() => {});
+  video.srcObject = stream;
+  await video.play();
+}
+
 export class HandTracker {
   constructor(video) {
     this.video = video;
     this.landmarker = null;
-    this.engine = null; // MediaPipe version in use
     this.pref = 'auto';
     this.delegate = null; // 'GPU' | 'CPU' once running
     this.canvasInput = false; // frames are copied into a canvas before detection
@@ -71,56 +86,39 @@ export class HandTracker {
     this._lastCheck = 0;
     this._checks = 0;
     this._probe = null; // a CPU detector in IMAGE mode, created only if the self-check needs it
+    this._disposed = false;
+  }
+
+  // Stop using this tracker (the page switches to another one): free the detector and end the frame callbacks.
+  dispose() {
+    this._disposed = true;
+    this.landmarker?.close?.();
+    this.landmarker = null;
+    this._probe?.close?.();
+    this._probe = null;
   }
 
   get label() {
     return this.delegate ? `${this.delegate}${this.canvasInput ? '·canvas' : ''}` : null;
   }
 
-  async init(pref = 'auto', engine = ENGINES[0]) {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      // phones get a lighter stream: they have to run the hand model as well
-      video: isCoarse()
-        ? { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 30 }, facingMode: 'user' }
-        : { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 }, facingMode: 'user' },
-      audio: false,
-    });
-    // Some devices (mostly phones) can zoom out: use the widest view so hands near the edges stay in frame.
-    const track = stream.getVideoTracks()[0];
-    const zoom = track.getCapabilities?.().zoom;
-    if (zoom) await track.applyConstraints({ advanced: [{ zoom: zoom.min }] }).catch(() => {});
-    this.video.srcObject = stream;
-    await this.video.play();
+  async init(pref = 'auto') {
+    if (!this.video.srcObject) await startCamera(this.video);
     this.watchFrames();
 
-    await this.loadEngine(engine);
+    await this.loadMediaPipe();
     await this.setDelegate(pref);
   }
 
-  // Load a MediaPipe build; if it can't be loaded, fall back to the other one.
-  async loadEngine(version) {
-    const order = [version, ...ENGINES.filter((v) => v !== version)];
-    let lastErr = null;
-    for (const v of order) {
-      try {
-        const { FilesetResolver, HandLandmarker } = await this._import(`${mpBase(v)}/vision_bundle.mjs`);
-        this._fileset = await FilesetResolver.forVisionTasks(`${mpBase(v)}/wasm`);
-        this._HandLandmarker = HandLandmarker;
-        this.engine = v;
-        if (v !== version) this.note = `MediaPipe ${version} could not be loaded, using ${v}`;
-        return;
-      } catch (err) {
-        lastErr = err;
-      }
+  async loadMediaPipe() {
+    try {
+      const { FilesetResolver, HandLandmarker } = await this._import(`${MP_BASE}/vision_bundle.mjs`);
+      this._fileset = await FilesetResolver.forVisionTasks(`${MP_BASE}/wasm`);
+      this._HandLandmarker = HandLandmarker;
+    } catch (err) {
+      this.error = `could not load MediaPipe: ${err?.message ?? err}`;
+      throw err;
     }
-    this.error = `could not load MediaPipe: ${lastErr?.message ?? lastErr}`;
-    throw lastErr;
-  }
-
-  // Switch MediaPipe build while running (re-creates the detector).
-  async setEngine(version) {
-    await this.loadEngine(version);
-    await this.setDelegate(this.pref);
   }
 
   // Ask the browser to tell us about each new camera frame. `video.currentTime` is not a reliable "new frame"
@@ -130,6 +128,7 @@ export class HandTracker {
     if (typeof v.requestVideoFrameCallback !== 'function') return;
     this._useFrameCallback = true;
     const tick = () => {
+      if (this._disposed) return;
       this._frameReady = true;
       v.requestVideoFrameCallback(tick);
     };
@@ -173,10 +172,7 @@ export class HandTracker {
       // GPU processing is documented to need a canvas to bind its textures to; a fresh one per detector
       ...(delegate === 'GPU' && glCanvas ? { canvas: this._makeCanvas() } : {}),
       runningMode,
-      numHands: 2,
-      minHandDetectionConfidence: 0.5,
-      minHandPresenceConfidence: 0.5,
-      minTrackingConfidence: 0.5,
+      ...HAND_OPTIONS,
     });
   }
 

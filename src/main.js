@@ -1,5 +1,6 @@
 import { createAudio } from './audio.js';
-import { HandTracker, HAND_CONNECTIONS, ENGINES } from './hands.js';
+import { HandTracker, HAND_CONNECTIONS } from './hands.js';
+import { createTracker } from './hands-worker.js';
 import { GestureMapper, analyzeHand, NEAR_CM, FAR_CM } from './gestures.js';
 import { Calibration, CLOSED_ZONE_MAX, OPEN_ZONE_MIN, TWIST_TARGET } from './calibration.js';
 import { Stage } from './scene.js';
@@ -10,7 +11,7 @@ const stageEl = $('stage');
 const hud = $('hud');
 const status = $('status');
 
-const tracker = new HandTracker(video);
+let tracker = new HandTracker(video); // replaced by createTracker() when Start is tapped
 const mapper = new GestureMapper();
 const stage = new Stage($('bg'), $('gl'), $('overlay'));
 
@@ -40,6 +41,17 @@ function togglePlay(i) {
 }
 
 const coarse = matchMedia('(pointer: coarse)').matches;
+// Where the hand model runs: 'auto' = a background thread on phones, the main thread elsewhere.
+const savedThreading = ['auto', 'worker', 'main'].includes(localStorage.getItem('threading')) ? localStorage.getItem('threading') : 'auto';
+const makeTracker = (threading, pref) =>
+  createTracker(video, {
+    threading,
+    pref,
+    coarse,
+    verdict: localStorage.getItem('gpuVerdict'),
+    onVerdict: (v) => localStorage.setItem('gpuVerdict', v),
+  });
+const savedDelegate = ['auto', 'gpu', 'cpu'].includes(localStorage.getItem('delegate')) ? localStorage.getItem('delegate') : 'auto';
 
 // Phones: go fullscreen and ask for landscape (best effort; works on Android Chrome, not iOS Safari).
 // Called straight from the Start tap, because browsers only allow this from a user gesture.
@@ -56,9 +68,7 @@ async function start() {
     status.textContent = 'Rendering demo tracks…';
     audio = await createAudio();
     status.textContent = 'Starting camera + loading hand model…';
-    tracker.verdict = localStorage.getItem('gpuVerdict');
-    tracker.onVerdict = (v) => localStorage.setItem('gpuVerdict', v);
-    await tracker.init(localStorage.getItem('delegate') ?? 'auto', localStorage.getItem('engine') ?? undefined);
+    tracker = await makeTracker(savedThreading, savedDelegate);
   } catch (err) {
     console.error(err);
     status.textContent = `Error: ${err.message}`;
@@ -110,7 +120,7 @@ function loop(now) {
   const idle = tracker.landmarker && tracker.stats.lastAt && now - tracker.stats.lastAt > 2000;
   const warn = tracker.error ? ` · ⚠ ${tracker.error}` : idle ? ' · ⚠ no camera frames reaching the detector' : !tracker.stats.frames ? ' · waiting for the first frame…' : '';
   hud.textContent =
-    `mp ${tracker.engine ?? '…'} ${tracker.label ?? '…'} f${tracker.stats.frames}/h${tracker.stats.withHands} · cam ${fps.toFixed(0)} fps · infer ${tracker.inferMs.toFixed(0)} ms · draw ${drawMs.toFixed(0)} ms @${loopFps.toFixed(0)} fps · dist ${reaches || '-'} · pinch ${pinches || '-'} (on <${mapper.pinchOn.toFixed(2)}) · ` +
+    `${tracker.label ?? '…'} f${tracker.stats.frames}/h${tracker.stats.withHands} · cam ${fps.toFixed(0)} fps · infer ${tracker.inferMs.toFixed(0)} ms · draw ${drawMs.toFixed(0)} ms @${loopFps.toFixed(0)} fps · dist ${reaches || '-'} · pinch ${pinches || '-'} (on <${mapper.pinchOn.toFixed(2)}) · ` +
     decks
       .map((d, i) => `${'AB'[i]} ${d.rate.toFixed(2)}x ${((state?.pitch[i] ?? 0) * 100).toFixed(1)}%${state?.grabbed[i] ? ' GRAB' : ''}`)
       .join(' · ') + warn + (tracker.note ? ` · ℹ ${tracker.note}` : '');
@@ -384,7 +394,7 @@ if (saved('knobSweep')) mapper.knobSweep = saved('knobSweep');
 
 // Detector backend: 'auto' (CPU on phones, GPU elsewhere), or force one. Switching re-creates the model live.
 const delegateSel = $('delegate');
-delegateSel.value = localStorage.getItem('delegate') ?? 'auto';
+delegateSel.value = savedDelegate;
 delegateSel.addEventListener('change', () => {
   localStorage.setItem('delegate', delegateSel.value);
   tracker.verdict = null; // choosing by hand clears what the self-check had decided
@@ -401,12 +411,18 @@ qualitySel.addEventListener('change', () => {
   applyQuality();
 });
 
-// MediaPipe build: the current release (1.5.0) or the older 0.10.21 that this app first used.
-const engineSel = $('engine');
-engineSel.value = localStorage.getItem('engine') ?? ENGINES[0];
-engineSel.addEventListener('change', () => {
-  localStorage.setItem('engine', engineSel.value);
-  tracker.setEngine(engineSel.value).catch((err) => console.error(err));
+const threadingSel = $('threading');
+threadingSel.value = savedThreading;
+threadingSel.addEventListener('change', async () => {
+  localStorage.setItem('threading', threadingSel.value);
+  const old = tracker;
+  try {
+    tracker = await makeTracker(threadingSel.value, delegateSel.value);
+    old.dispose?.();
+  } catch (err) {
+    console.error(err);
+    tracker.error = `could not switch: ${err.message}`;
+  }
 });
 
 const hints = $('hints');
