@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { HandTracker, delegateOrder } from '../src/hands.js';
+import { HandTracker, delegateOrder, ENGINES } from '../src/hands.js';
 
 // A controllable clock, so frame-rate limiting can be tested exactly.
 let clock = 0;
@@ -28,8 +28,8 @@ function fakeVideo({ frameCallbacks = true, currentTime = 0 } = {}) {
 }
 
 test('delegate order: phones feed the GPU from a canvas, desktop uses the video directly, and the user can force any', () => {
-  const gpu = (canvas) => ({ delegate: 'GPU', canvas });
-  const cpu = { delegate: 'CPU', canvas: false };
+  const gpu = (canvas) => ({ delegate: 'GPU', canvas, gl: canvas });
+  const cpu = { delegate: 'CPU', canvas: false, gl: false };
   assert.deepEqual(delegateOrder('auto', true), [gpu(true), cpu]);
   assert.deepEqual(delegateOrder('auto', false), [gpu(false), cpu]);
   assert.deepEqual(delegateOrder('auto', true, 'bad'), [cpu], 'a phone whose GPU was found broken goes straight to CPU');
@@ -280,4 +280,84 @@ test('self-check only runs in the phone auto setup, and gives up after a minute'
   }
   assert.ok(t._checks <= 20, `${t._checks} checks`);
   assert.equal(created.filter((c) => c === 'CPU/IMAGE').length, 1);
+});
+
+// MediaPipe stand-ins for the engine loader and createFromOptions.
+function fakeModule(log, tag) {
+  return {
+    FilesetResolver: { forVisionTasks: async (base) => (log.push(`fileset ${base}`), { base }) },
+    HandLandmarker: {
+      createFromOptions: async (fileset, options) => {
+        log.push(`create ${tag} ${options.baseOptions.delegate}/${options.runningMode}${options.canvas ? '+canvas' : ''}`);
+        return fakeLandmarker();
+      },
+    },
+  };
+}
+
+test('newest MediaPipe is the default engine, the old one stays available', () => {
+  assert.deepEqual(ENGINES, ['1.5.0', '0.10.21']);
+});
+
+test('loads the requested MediaPipe build from the CDN with its own wasm folder', async () => {
+  const t = new HandTracker(fakeVideo());
+  const log = [];
+  t._import = async (url) => (log.push(`import ${url}`), fakeModule(log, 'x'));
+  await t.loadEngine('1.5.0');
+  assert.equal(t.engine, '1.5.0');
+  assert.deepEqual(log, [
+    'import https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/vision_bundle.mjs',
+    'fileset https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm',
+  ]);
+  assert.equal(t.note, null);
+});
+
+test('if the requested engine cannot be loaded the other one is used, and the user is told', async () => {
+  const t = new HandTracker(fakeVideo());
+  const log = [];
+  t._import = async (url) => {
+    log.push(url.match(/@(\d[\d.]*)\//)[1]);
+    if (url.includes('@1.5.0')) throw new Error('404');
+    return fakeModule([], 'old');
+  };
+  await t.loadEngine('1.5.0');
+  assert.deepEqual(log, ['1.5.0', '0.10.21']);
+  assert.equal(t.engine, '0.10.21');
+  assert.match(t.note, /MediaPipe 1\.5\.0 could not be loaded, using 0\.10\.21/);
+});
+
+test('if no engine can be loaded the error is surfaced', async () => {
+  const t = new HandTracker(fakeVideo());
+  t._import = async () => {
+    throw new Error('offline');
+  };
+  await assert.rejects(() => t.loadEngine('1.5.0'), /offline/);
+  assert.match(t.error, /could not load MediaPipe: offline/);
+});
+
+test('the GPU detector gets its own WebGL canvas in the canvas setups, the CPU one and plain GPU do not', async () => {
+  const t = new HandTracker(fakeVideo());
+  const log = [];
+  t._import = async () => fakeModule(log, 'v');
+  t._makeCanvas = fakeCanvas;
+  await t.loadEngine('1.5.0');
+  log.length = 0;
+  await t.setDelegate('gpu-canvas');
+  await t.setDelegate('gpu');
+  await t.setDelegate('cpu');
+  assert.deepEqual(log, ['create v GPU/VIDEO+canvas', 'create v GPU/VIDEO', 'create v CPU/VIDEO']);
+});
+
+test('switching engine while running re-creates the detector with the same backend preference', async () => {
+  const t = new HandTracker(fakeVideo());
+  const log = [];
+  t._import = async (url) => fakeModule(log, url.match(/@(\d[\d.]*)\//)[1]);
+  t._makeCanvas = fakeCanvas;
+  await t.loadEngine('0.10.21');
+  await t.setDelegate('gpu-canvas');
+  log.length = 0;
+  await t.setEngine('1.5.0');
+  assert.equal(t.engine, '1.5.0');
+  assert.deepEqual(log.filter((l) => l.startsWith('create')), ['create 1.5.0 GPU/VIDEO+canvas']);
+  assert.equal(t.label, 'GPU·canvas');
 });

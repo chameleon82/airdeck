@@ -1,6 +1,9 @@
 // Webcam + MediaPipe Hand Landmarker.
-const MP_VERSION = '0.10.21';
-const MP_BASE = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VERSION}`;
+// MediaPipe Tasks Vision builds the page can use. The newer one is tried first: it is the current stable release,
+// has the same HandLandmarker API, and is the one more likely to work on phone GPUs. The older one stays selectable
+// (and is the automatic fallback if the newer one can't be loaded).
+export const ENGINES = ['1.5.0', '0.10.21'];
+const mpBase = (version) => `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${version}`;
 const MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
 
@@ -22,8 +25,11 @@ const NO_FRAME_SIGNAL_MS = 33; // without any new-frame signal from the browser,
 // phones 'auto' feeds it from a canvas, and a self-check (see HandTracker) drops it for CPU if it still sees no hands
 // where the CPU backend does. `verdict` is that remembered outcome: 'ok' | 'bad' | null.
 export function delegateOrder(pref, coarse, verdict = null) {
-  const gpu = (canvas) => ({ delegate: 'GPU', canvas });
-  const cpu = { delegate: 'CPU', canvas: false };
+  // `canvas`: copy each frame into a canvas first. `gl`: give the detector its own WebGL canvas, which MediaPipe's
+  // documentation says GPU processing needs; without it the library makes one itself, and on some Android browsers
+  // that internal one is what fails (fast, but no hands).
+  const gpu = (viaCanvas) => ({ delegate: 'GPU', canvas: viaCanvas, gl: viaCanvas });
+  const cpu = { delegate: 'CPU', canvas: false, gl: false };
   if (pref === 'cpu') return [cpu];
   if (pref === 'gpu') return [gpu(false), cpu];
   if (pref === 'gpu-canvas') return [gpu(true), cpu];
@@ -38,6 +44,8 @@ export class HandTracker {
   constructor(video) {
     this.video = video;
     this.landmarker = null;
+    this.engine = null; // MediaPipe version in use
+    this.pref = 'auto';
     this.delegate = null; // 'GPU' | 'CPU' once running
     this.canvasInput = false; // frames are copied into a canvas before detection
     this.verdict = null; // remembered result of the GPU self-check: 'ok' | 'bad' | null
@@ -55,6 +63,7 @@ export class HandTracker {
     this._HandLandmarker = null;
     this._switching = false;
     this._makeCanvas = () => document.createElement('canvas');
+    this._import = (url) => import(url);
     this._canvas = null;
     this._shot = null;
     this._watch = false; // running the GPU self-check
@@ -68,7 +77,7 @@ export class HandTracker {
     return this.delegate ? `${this.delegate}${this.canvasInput ? '·canvas' : ''}` : null;
   }
 
-  async init(pref = 'auto') {
+  async init(pref = 'auto', engine = ENGINES[0]) {
     const stream = await navigator.mediaDevices.getUserMedia({
       // phones get a lighter stream: they have to run the hand model as well
       video: isCoarse()
@@ -84,10 +93,34 @@ export class HandTracker {
     await this.video.play();
     this.watchFrames();
 
-    const { FilesetResolver, HandLandmarker } = await import(`${MP_BASE}/vision_bundle.mjs`);
-    this._HandLandmarker = HandLandmarker;
-    this._fileset = await FilesetResolver.forVisionTasks(`${MP_BASE}/wasm`);
+    await this.loadEngine(engine);
     await this.setDelegate(pref);
+  }
+
+  // Load a MediaPipe build; if it can't be loaded, fall back to the other one.
+  async loadEngine(version) {
+    const order = [version, ...ENGINES.filter((v) => v !== version)];
+    let lastErr = null;
+    for (const v of order) {
+      try {
+        const { FilesetResolver, HandLandmarker } = await this._import(`${mpBase(v)}/vision_bundle.mjs`);
+        this._fileset = await FilesetResolver.forVisionTasks(`${mpBase(v)}/wasm`);
+        this._HandLandmarker = HandLandmarker;
+        this.engine = v;
+        if (v !== version) this.note = `MediaPipe ${version} could not be loaded, using ${v}`;
+        return;
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    this.error = `could not load MediaPipe: ${lastErr?.message ?? lastErr}`;
+    throw lastErr;
+  }
+
+  // Switch MediaPipe build while running (re-creates the detector).
+  async setEngine(version) {
+    await this.loadEngine(version);
+    await this.setDelegate(this.pref);
   }
 
   // Ask the browser to tell us about each new camera frame. `video.currentTime` is not a reliable "new frame"
@@ -107,6 +140,7 @@ export class HandTracker {
   async setDelegate(pref) {
     if (this._switching) return;
     this._switching = true;
+    this.pref = pref;
     const old = this.landmarker;
     this.landmarker = null; // detect() idles while we switch
     old?.close?.();
@@ -114,7 +148,7 @@ export class HandTracker {
       let lastErr = null;
       for (const opt of delegateOrder(pref, isCoarse(), this.verdict)) {
         try {
-          this.landmarker = await this._create(opt.delegate);
+          this.landmarker = await this._create(opt.delegate, 'VIDEO', opt.gl);
           this.delegate = opt.delegate;
           this.canvasInput = opt.canvas;
           this._watch = pref === 'auto' && isCoarse() && opt.delegate === 'GPU' && this.verdict !== 'ok';
@@ -133,9 +167,11 @@ export class HandTracker {
     }
   }
 
-  _create(delegate, runningMode = 'VIDEO') {
+  _create(delegate, runningMode = 'VIDEO', glCanvas = false) {
     return this._HandLandmarker.createFromOptions(this._fileset, {
       baseOptions: { modelAssetPath: MODEL_URL, delegate },
+      // GPU processing is documented to need a canvas to bind its textures to; a fresh one per detector
+      ...(delegate === 'GPU' && glCanvas ? { canvas: this._makeCanvas() } : {}),
       runningMode,
       numHands: 2,
       minHandDetectionConfidence: 0.5,

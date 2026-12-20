@@ -1,5 +1,5 @@
 import { createAudio } from './audio.js';
-import { HandTracker, HAND_CONNECTIONS } from './hands.js';
+import { HandTracker, HAND_CONNECTIONS, ENGINES } from './hands.js';
 import { GestureMapper, analyzeHand, NEAR_CM, FAR_CM } from './gestures.js';
 import { Calibration, CLOSED_ZONE_MAX, OPEN_ZONE_MIN, TWIST_TARGET } from './calibration.js';
 import { Stage } from './scene.js';
@@ -58,7 +58,7 @@ async function start() {
     status.textContent = 'Starting camera + loading hand model…';
     tracker.verdict = localStorage.getItem('gpuVerdict');
     tracker.onVerdict = (v) => localStorage.setItem('gpuVerdict', v);
-    await tracker.init(localStorage.getItem('delegate') ?? 'auto');
+    await tracker.init(localStorage.getItem('delegate') ?? 'auto', localStorage.getItem('engine') ?? undefined);
   } catch (err) {
     console.error(err);
     status.textContent = `Error: ${err.message}`;
@@ -110,7 +110,7 @@ function loop(now) {
   const idle = tracker.landmarker && tracker.stats.lastAt && now - tracker.stats.lastAt > 2000;
   const warn = tracker.error ? ` · ⚠ ${tracker.error}` : idle ? ' · ⚠ no camera frames reaching the detector' : !tracker.stats.frames ? ' · waiting for the first frame…' : '';
   hud.textContent =
-    `${tracker.label ?? '…'} f${tracker.stats.frames}/h${tracker.stats.withHands} · cam ${fps.toFixed(0)} fps · infer ${tracker.inferMs.toFixed(0)} ms · draw ${drawMs.toFixed(0)} ms @${loopFps.toFixed(0)} fps · dist ${reaches || '-'} · pinch ${pinches || '-'} (on <${mapper.pinchOn.toFixed(2)}) · ` +
+    `mp ${tracker.engine ?? '…'} ${tracker.label ?? '…'} f${tracker.stats.frames}/h${tracker.stats.withHands} · cam ${fps.toFixed(0)} fps · infer ${tracker.inferMs.toFixed(0)} ms · draw ${drawMs.toFixed(0)} ms @${loopFps.toFixed(0)} fps · dist ${reaches || '-'} · pinch ${pinches || '-'} (on <${mapper.pinchOn.toFixed(2)}) · ` +
     decks
       .map((d, i) => `${'AB'[i]} ${d.rate.toFixed(2)}x ${((state?.pitch[i] ?? 0) * 100).toFixed(1)}%${state?.grabbed[i] ? ' GRAB' : ''}`)
       .join(' · ') + warn + (tracker.note ? ` · ℹ ${tracker.note}` : '');
@@ -399,6 +399,14 @@ const applyQuality = () => stage.setQuality(qualitySel.value === 'auto' ? (coars
 qualitySel.addEventListener('change', () => {
   localStorage.setItem('quality', qualitySel.value);
   applyQuality();
+});
+
+// MediaPipe build: the current release (1.5.0) or the older 0.10.21 that this app first used.
+const engineSel = $('engine');
+engineSel.value = localStorage.getItem('engine') ?? ENGINES[0];
+engineSel.addEventListener('change', () => {
+  localStorage.setItem('engine', engineSel.value);
+  tracker.setEngine(engineSel.value).catch((err) => console.error(err));
 });
 
 const hints = $('hints');
