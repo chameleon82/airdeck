@@ -119,6 +119,8 @@ Releasing, or lifting your hand, lets go at once (a held record survives one or 
 
 **Loose pinches.** With the other fingers straight, thumb and index tips rest a little further apart, so such a pinch reads higher than one with the other fingers curled, and sits closer to the fixed release thresholds. So each grab remembers how tight its own pinch is (its lowest reading) and lets go only when the reading rises well above *that*: about 0.22 above it, or the fixed 0.39 if that is higher. A firm pinch behaves as before; a loose one gets room for the natural wobble. Opening the hand clearly (the reading about 1.35 times the release level) still lets go at once.
 
+**Camera view over the buttons.** The camera view (menu → Camera view) sits in the bottom-right corner, on top of part of deck B. While one of your hands (its cursor, its touch point or its index fingertip) is over it, or within a few centimetres of it, it fades almost out so the buttons under it show and work as usual; it comes back when the hand leaves. It also lets mouse clicks and taps through.
+
 **Why did it let go?** With Hints ticked, a line at the top says why the last grab ended, for four seconds: `fingers opened (0.52, lets go above 0.40)`, `pinch relaxed`, `hand out of range (45 cm)` or `the camera lost the hand`. If a control keeps slipping away, that tells which it is.
 
 ## Gestures
@@ -157,6 +159,7 @@ The whole thing is drawn as one all-in-one device, in `src/skin.js`: a single br
 - `src/deck-worklet.js` — AudioWorklet with a fractional read head (forward and reverse) and rate smoothing.
 - `src/audio.js` — two decks, mixer graph (3-band EQ, faders, crossfader), demo tracks, file loading.
 - `src/waveform.js` — the waveform overview of a loaded track (for the centre display).
+- `src/overlap.js` — is a hand over the camera view (so it can fade away and show the buttons under it).
 - `src/cover.js` — cover art from MP3 (ID3), FLAC and M4A files.
 - `src/bpm.js` — tempo estimate for a loaded track (onset curve + autocorrelation).
 - `src/hands.js` — webcam + MediaPipe Hand Landmarker.

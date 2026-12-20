@@ -6,6 +6,7 @@ import { Calibration, CLOSED_ZONE_MAX, OPEN_ZONE_MIN, TWIST_TARGET, CLICK_DROP_O
 import { Stage } from './scene.js';
 import { FullscreenKeeper } from './fullscreen.js';
 import { MusicController } from './music.js';
+import { handsOverRect } from './overlap.js';
 import { tracksFromDirectory, tracksFromFileList } from './library.js';
 
 const $ = (id) => document.getElementById(id);
@@ -149,7 +150,12 @@ function loop(now) {
   const browserView = music.renderState();
   if (browserView) browserView.loading = decks[music.browser.deck].loading;
   const drawStart = performance.now();
-  if (!inset.hidden) drawInset();
+  if (!inset.hidden) {
+    drawInset();
+    // the camera view sits on top of part of the equipment: while a hand is over it, it fades so the buttons under show
+    const over = handsOverRect(state?.hands, inset.getBoundingClientRect(), stageEl.getBoundingClientRect(), { w: stage.w, h: stage.h });
+    inset.style.opacity = over ? '0.1' : '1';
+  }
   stage.render({
     angles: decks.map((d) => d.angle),
     state,
