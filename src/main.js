@@ -9,6 +9,7 @@ import { MusicController } from './music.js';
 import { handsOverRect } from './overlap.js';
 import { BUILD } from './version.js';
 import { TouchController } from './touch.js';
+import { stageSize, wantedCameraSize } from './fit.js';
 import { tracksFromDirectory, tracksFromFileList } from './library.js';
 
 const $ = (id) => document.getElementById(id);
@@ -47,16 +48,28 @@ let drawMs = 0; // average time spent drawing a frame
 let loopFps = 0; // frames drawn per second (the cam figure below is detections per second)
 let lastLoop = 0;
 
+let fitKey = '';
+let cameraAsked = 0;
 function fit() {
   const vw = video.videoWidth || 1280;
   const vh = video.videoHeight || 720;
-  const s = Math.min(innerWidth / vw, innerHeight / vh);
-  const w = Math.round(vw * s);
-  const h = Math.round(vh * s);
+  const { w, h, cameraTurned } = stageSize({ videoW: vw, videoH: vh, winW: innerWidth, winH: innerHeight });
+  fitKey = `${innerWidth}x${innerHeight}x${vw}x${vh}`;
   stageEl.style.width = `${w}px`;
   stageEl.style.height = `${h}px`;
   stage.resize(w, h);
   inset.height = Math.round((inset.width * vh) / vw); // keep the inset in the camera's aspect ratio
+  // The device was turned but the camera still delivers the picture for the other way up: ask it for the right shape (it
+  // then sends a `resize` event, which fits the stage again).
+  if (cameraTurned && !touchOnly) askCameraForWindowShape();
+}
+
+function askCameraForWindowShape() {
+  const track = video.srcObject?.getVideoTracks?.()[0];
+  if (!track?.applyConstraints || performance.now() - cameraAsked < 1500) return;
+  cameraAsked = performance.now();
+  const { width, height } = wantedCameraSize({ winW: innerWidth, winH: innerHeight, coarse });
+  track.applyConstraints({ width: { ideal: width }, height: { ideal: height } }).catch(() => {});
 }
 
 const timeRemaining = [true, true]; // per deck: the time readout shows what is left (true) or what has played (false)
@@ -155,7 +168,9 @@ async function start(mode = 'camera') {
     7000,
   );
   addEventListener('resize', fit);
-  addEventListener('orientationchange', () => setTimeout(fit, 300)); // phones report the new size a moment late
+  addEventListener('orientationchange', () => [100, 400, 1000, 2000].forEach((ms) => setTimeout(fit, ms))); // phones report the new size a moment late
+  screen.orientation?.addEventListener?.('change', () => [100, 400, 1000].forEach((ms) => setTimeout(fit, ms)));
+  video.addEventListener('resize', fit); // the camera's picture changed shape (a turned phone)
   requestAnimationFrame(loop);
 }
 
@@ -171,6 +186,8 @@ function applyPresses() {
 
 function loop(now) {
   requestAnimationFrame(loop);
+  // the window or the camera picture changed shape without an event we heard (a folded or unfolded phone, a late camera)
+  if (fitKey !== `${innerWidth}x${innerHeight}x${video.videoWidth || 1280}x${video.videoHeight || 720}`) fit();
   const { decks, mixer } = audio;
 
   const detected = tracker.detect();

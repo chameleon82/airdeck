@@ -200,3 +200,13 @@ test('the message after Start is up for seven seconds, not longer', () => {
   assert.match(after, /\n    7000,\n  \);/);
   assert.doesNotMatch(after, /14000/);
 });
+
+test('turning the device: the stage is refitted on window, orientation and camera-picture changes, and the camera is asked for the right shape', () => {
+  const main = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  assert.match(main, /addEventListener\('resize', fit\)/);
+  assert.match(main, /video\.addEventListener\('resize', fit\)/);
+  assert.match(main, /screen\.orientation\?\.addEventListener\?\.\('change'/);
+  assert.match(main, /applyConstraints/);
+  assert.match(main, /stageSize\(\{ videoW: vw, videoH: vh, winW: innerWidth, winH: innerHeight \}\)/);
+  assert.match(main, /if \(fitKey !== /, 'checked every frame too');
+});

@@ -61,14 +61,14 @@ export class Deck {
     this.load(await this.ctx.decodeAudioData(await file.arrayBuffer()));
   }
 
-  // Load a track chosen from the library: the deck stops, the old track is replaced and the position goes back to the
-  // start. If the file can't be decoded the old track stays and `error` says so. Returns true on success.
+  // Load a track chosen from the library: the deck stops at once (the old track does not play on while the new one is
+  // read), the old track is replaced and the position goes back to the start. If the file can't be decoded the old track stays and `error` says so. Returns true on success.
   async loadTrack(file, title) {
     this.loading = title;
     this.error = null;
+    this.setPlaying(false); // the old track stops the moment a new one is chosen, not when the new one has been decoded
     try {
       const buffer = await this.ctx.decodeAudioData(await file.arrayBuffer());
-      this.setPlaying(false);
       this.load(buffer);
       const est = estimateBpm([buffer.getChannelData(0)], buffer.sampleRate);
       this.bpm = est?.bpm ?? null;

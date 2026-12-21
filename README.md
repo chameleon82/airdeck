@@ -146,6 +146,10 @@ Releasing, or lifting your hand, lets go at once (a held record survives one or 
 
 **Which version am I looking at?** The first screen ends with `version: …` and the top-left debug line starts with it (`src/version.js`). If it is not the newest, the browser is showing cached files: hard-refresh (Ctrl+Shift+R, or clear the site data on a phone). A site served by GitHub Pages only changes after you push to GitHub, and Pages itself can take a minute or two.
 
+**Choosing a track.** The moment you pick a new track the deck **stops**; the old track no longer plays on while the new one is read and decoded (a few seconds for a long file). The display says `loading …`, and the new track waits at its start for START/STOP. If a file can't be read the deck stays stopped with the old track still loaded, and a message says why.
+
+**Turning a phone or tablet.** The equipment has the shape of the camera picture (16:9 for most cameras), as large as fits the window. After you turn the device (or fold or unfold a phone like the Galaxy Z TriFold) the page refits on the window change, on the orientation change and on the camera picture changing shape, and checks again every frame. If the camera is still sending the picture for the other way up (a 9:16 portrait picture in a landscape window), the equipment is drawn 16:9 in a landscape window instead of 9:16, and the camera is asked for a picture of the window's shape, which then fixes the hand mapping too (`src/fit.js`).
+
 **Why did it let go?** With Hints ticked, a line at the top says why the last grab ended, for four seconds: `fingers opened (0.52, lets go above 0.40)`, `pinch relaxed`, `hand out of range (45 cm)` or `the camera lost the hand`. If a control keeps slipping away, that tells which it is.
 
 ## Gestures
@@ -184,6 +188,7 @@ The whole thing is drawn as one all-in-one device, in `src/skin.js`: a single br
 - `src/deck-worklet.js` — AudioWorklet with a fractional read head (forward and reverse) and rate smoothing.
 - `src/audio.js` — two decks, mixer graph (3-band EQ, faders, crossfader), demo tracks, file loading.
 - `src/waveform.js` — the waveform overview of a loaded track (for the centre display).
+- `src/fit.js` — the stage's size for the window and the camera picture (turned devices).
 - `src/touch.js` — touchscreen and mouse control of the buttons, knobs, sliders and records.
 - `src/overlap.js` — is a hand over the camera view (so it can fade away and show the buttons under it).
 - `src/cover.js` — cover art from MP3 (ID3), FLAC and M4A files.
