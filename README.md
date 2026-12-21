@@ -81,7 +81,8 @@ AirDeck can be played with your fingers (or a mouse), with or without the hands.
 | Tap a button | START/STOP, CUE, EJECT (opens the track list), VINYL/BEND, the time readout (remaining / elapsed), SMOOTH/SHARP, the crossfader switch |
 | Drag a knob up or down | turn it (about a third of the screen height for its whole range) |
 | Drag a fader, the crossfader or a tempo slider | it follows your finger from where it was: touching never makes it jump |
-| Put a finger on a record (**BEND** mode, the default) | the record keeps playing under your finger; a light touch slows it a little (3%), moving your finger round **clockwise speeds it up**, **anticlockwise slows it down**, and the faster you move the more (about 30% for a finger moving as fast as the record turns, up to 50% either way); keep the finger still and it goes back to the small slowdown, lift it and the record plays on at its tempo |
+| Tap a tempo slider beside its cap | **left** of the cap: the tempo goes down by 0.1%; **right** of it: up by 0.1%. Each tap is one step, so it is a precise nudge on a phone; a drag still moves it freely |
+| Put a finger on a record (**BEND** mode, the default) | the record keeps playing under your finger. Resting, it slows by 3%; moving your finger round **clockwise** speeds it up, **anticlockwise** slows it down, and the faster the more: a slow nudge is ±8%, a steady turn ±15%, a finger keeping up with the record ±30%, a quick spin up to ±50%, with straight-line steps between those. Hold the finger still and it goes back to the 3% slowdown; lift it and the record plays on at its tempo |
 | Put a finger on a record (**VINYL** mode) | scratch: the record holds under your finger, turns as fast as your finger turns it (forwards or back), stops while you hold still, and plays on when you let go |
 | Two or more fingers | one control each, at the same time |
 | The track list | drag to scroll, tap a track to load it, tap CLOSE |

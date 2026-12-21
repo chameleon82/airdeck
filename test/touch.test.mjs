@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { GestureMapper, layout } from '../src/gestures.js';
-import { TouchController } from '../src/touch.js';
+import { TouchController, bendFor, BEND_CURVE, TEMPO_TAP_STEP } from '../src/touch.js';
 
 const W = 1280;
 const H = 720;
@@ -176,4 +176,67 @@ test('a touch on empty space does nothing', () => {
   assert.equal(touch.down(1, 5, 5), false);
   touch.move(1, 50, 50, 0.1);
   touch.up(1);
+});
+
+test('the bend curve has the steps in between: 3% at rest, then 8%, 15%, 30% and 50% as the finger speeds up, either way', () => {
+  assert.ok(Math.abs(bendFor(0) + 0.03) < 1e-12, 'resting: 3% slower');
+  for (const [rate, change] of [[0.3, 0.08], [0.6, 0.15], [1, 0.3], [2, 0.5]]) {
+    assert.ok(Math.abs(bendFor(rate) - change) < 1e-12, `forwards at ${rate}: +${change}`);
+    assert.ok(Math.abs(bendFor(-rate) + change) < 1e-12, `backwards at ${rate}: -${change}`);
+  }
+  assert.equal(bendFor(50), 0.5);
+  assert.equal(bendFor(-50), -0.5);
+  // always increasing with the finger's speed, with no jumps
+  let prev = bendFor(-3);
+  for (let r = -3; r <= 3; r += 0.01) {
+    const v = bendFor(r);
+    assert.ok(v >= prev - 1e-12 && v - prev < 0.02, `smooth at ${r}`);
+    prev = v;
+  }
+  assert.ok(BEND_CURVE.every((p, i, a) => !i || p[0] > a[i - 1][0]), 'the points are in order');
+  assert.ok(bendFor(0.2) > 0.03 && bendFor(0.2) < 0.08, 'between 3% and 8% in between');
+  assert.ok(bendFor(0.45) > 0.08 && bendFor(0.45) < 0.15, 'between 8% and 15%');
+});
+
+test('tapping the tempo slider to the left of its cap lowers the tempo by 0.1%, to the right raises it by 0.1%', () => {
+  const { mapper, touch } = setup();
+  const t = mid(A.tempo);
+  const len = A.tempo.x1 - A.tempo.x0;
+  const tap = (x, t0 = 0, dt = 0.1) => {
+    touch.down(1, x, t.y, t0);
+    touch.up(1, t0 + dt);
+  };
+  tap(t.x + len * 0.25);
+  assert.ok(Math.abs(mapper.pitch[0] - TEMPO_TAP_STEP) < 1e-12, `right of the cap: +0.1% (${mapper.pitch[0]})`);
+  tap(t.x + len * 0.4, 1);
+  tap(t.x + len * 0.1, 2);
+  assert.ok(Math.abs(mapper.pitch[0] - 3 * TEMPO_TAP_STEP) < 1e-12, 'each tap is another step');
+  // the cap has moved with the tempo, so the left side is where it was
+  tap(t.x - len * 0.3, 3);
+  tap(t.x - len * 0.3, 4);
+  tap(t.x - len * 0.3, 5);
+  tap(t.x - len * 0.3, 6);
+  assert.ok(Math.abs(mapper.pitch[0] + TEMPO_TAP_STEP) < 1e-12, `left of the cap: -0.1% each (${mapper.pitch[0]})`);
+  assert.equal(mapper.pitch[1], 0, 'the other deck is untouched');
+  // the tempo stays on a 0.1% grid (no float drift) and inside +-8%
+  for (let i = 0; i < 200; i++) tap(t.x + len * 0.5, 10 + i);
+  assert.ok(mapper.pitch[0] > 0.075 && mapper.pitch[0] <= 0.08, `${mapper.pitch[0]}: taps go on until the cap is at the end of the slider`);
+  assert.ok(Math.abs(mapper.pitch[0] * 1000 - Math.round(mapper.pitch[0] * 1000)) < 1e-9, 'on the 0.1% grid');
+});
+
+test('a drag on the tempo slider is not a tap, nor a long press, nor a tap on the cap itself', () => {
+  const { mapper, touch } = setup();
+  const t = mid(A.tempo);
+  const len = A.tempo.x1 - A.tempo.x0;
+  touch.down(1, t.x + len * 0.3, t.y, 0);
+  touch.move(1, t.x + len * 0.3 + 20, t.y, 0.05);
+  touch.move(1, t.x + len * 0.3, t.y, 0.1); // back where it started: still a drag
+  touch.up(1, 0.12);
+  assert.equal(mapper.pitch[0], 0);
+  touch.down(2, t.x + len * 0.3, t.y, 1);
+  touch.up(2, 2); // held for a second
+  assert.equal(mapper.pitch[0], 0);
+  touch.down(3, t.x + 3, t.y, 3); // on the cap
+  touch.up(3, 3.05);
+  assert.equal(mapper.pitch[0], 0);
 });

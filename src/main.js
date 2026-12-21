@@ -152,7 +152,7 @@ async function start(mode = 'camera') {
     chosenTracks?.length
       ? `${chosenTracks.length} tracks ready. Point at EJECT under a deck and click (curl your fingertip toward the camera) to pick one. Two demo loops are loaded; press START/STOP on a deck to hear them.`
       : 'Two demo loops are loaded; press START/STOP on a deck to hear them. To play your own music: open the ☰ menu (bottom left), choose “Music folder…”, then click EJECT on a deck.',
-    14000,
+    7000,
   );
   addEventListener('resize', fit);
   addEventListener('orientationchange', () => setTimeout(fit, 300)); // phones report the new size a moment late
@@ -685,7 +685,7 @@ overlayEl.addEventListener('pointermove', (e) => {
 });
 overlayEl.addEventListener('pointerup', (e) => {
   music?.pointerUp(e.offsetX, e.offsetY);
-  touch?.up(e.pointerId);
+  touch?.up(e.pointerId, e.timeStamp / 1000);
 });
 overlayEl.addEventListener('pointercancel', (e) => touch?.up(e.pointerId));
 overlayEl.addEventListener('wheel', (e) => music?.wheel(e.deltaY) && e.preventDefault(), { passive: false });

@@ -193,3 +193,10 @@ test('the fullscreen button is a small corner button that hides itself and never
   assert.match(main, /if \(!\$\('intro'\)\.hidden\) return;/);
   assert.match(main, /setTimeout\(\(\) => \(fsBtn\.hidden = true\), 5000\)/);
 });
+
+test('the message after Start is up for seven seconds, not longer', () => {
+  const main = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  const after = main.slice(main.indexOf("stage.setQuality('low');"), main.indexOf("addEventListener('resize', fit)"));
+  assert.match(after, /\n    7000,\n  \);/);
+  assert.doesNotMatch(after, /14000/);
+});
