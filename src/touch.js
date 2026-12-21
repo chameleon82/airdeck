@@ -20,21 +20,24 @@ const TAP_MOVE_PX = 8; // a touch that moves less than this...
 const TAP_MAX_S = 0.4; // ...and ends within this long is a tap
 const CAP_DEAD_PX = 8; // a tap this close to the cap itself does nothing
 // BEND mode: how much a finger on the record changes its speed, by how fast the finger goes round it. `rate` is the finger's
-// angular speed in record speeds (1 = as fast as the record turns), positive = clockwise (forwards). Between the points the
-// change is interpolated in a straight line: so a resting finger slows it by 3%, a slow nudge forwards is +8%, a steady
-// one +15%, a finger keeping up with the record +30%, and a quick spin up to +50%; backwards the same the other way.
+// angular speed in record speeds (1 = as fast as the record turns), positive = clockwise (forwards). The steps are 2%, 5%,
+// 8%, 15%, 30% and 50%, with a straight line between them. The small ones (2 to 8%) take up the slow and middle finger
+// speeds (up to about 0.7 of the record's own speed), the comfortable range for matching BPM; the big ones are for a quick
+// spin. A finger resting on the record slows it by 2%; backwards, the same steps the other way.
 export const BEND_CURVE = [
-  [-2, -0.5],
-  [-1, -0.3],
-  [-0.6, -0.15],
-  [-0.3, -0.08],
-  [-0.1, -0.05],
-  [0, -0.03],
-  [0.1, 0.03],
-  [0.3, 0.08],
-  [0.6, 0.15],
-  [1, 0.3],
-  [2, 0.5],
+  [-3, -0.5],
+  [-1.8, -0.3],
+  [-1.1, -0.15],
+  [-0.7, -0.08],
+  [-0.35, -0.05],
+  [-0.1, -0.035],
+  [0, -0.02],
+  [0.1, 0.02],
+  [0.35, 0.05],
+  [0.7, 0.08],
+  [1.1, 0.15],
+  [1.8, 0.3],
+  [3, 0.5],
 ];
 export function bendFor(rate) {
   const pts = BEND_CURVE;
