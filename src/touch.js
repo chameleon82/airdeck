@@ -3,7 +3,9 @@
 //   buttons (START/STOP, CUE, EJECT, VINYL/BEND, the time readout, SMOOTH/SHARP, the crossfader switch): a tap
 //   knobs: drag up or down
 //   faders, the crossfader and the tempo sliders: drag along them (the grab itself never moves them)
-//   records: put a finger on it and move it round to scratch; holding still stops the record, letting go lets it play
+//   records, VINYL mode: put a finger on it and move it round to scratch; holding still stops the record, letting go lets it play
+//   records, BEND mode: a touch slows it a little; moving the finger round forwards speeds it up, backwards slows it more,
+//     the faster the finger goes the more
 // Several fingers work at once (two hands on two controls). It changes the same state the hands change (the mapper's mixer,
 // tempo and mode), so the two ways of playing mix freely.
 import { buildControls, layout, hitScore, NOMINAL_OMEGA } from './gestures.js';
@@ -12,6 +14,9 @@ const KNOB_DRAG = 0.3; // a knob goes through its whole range over this fraction
 const PAD = 0.03; // how far from a control a finger still counts as on it, as a fraction of min(width, height) (at least 10 px)
 const PLATTER_MIN_RADIUS = 0.12; // inside this share of the record's radius the angle is too jumpy to scratch with
 const MAX_RATE = 8;
+const BEND_SLOW = 0.03; // BEND mode: a finger resting on the record slows it by this much
+const BEND_GAIN = 0.3; // ...and for each "record speed" of finger movement round it (1 = as fast as the record turns) it speeds up / slows down by this much
+const BEND_MAX = 0.5; // ...up to this much either way
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
@@ -150,13 +155,19 @@ export class TouchController {
     if (tc?.platter !== undefined) this._omega[tc.platter] = 0;
   }
 
-  // Per deck, whether a finger holds the record and the speed it makes it turn at (1 = normal). Call every frame: a
-  // finger that stops moving stops the record.
+  // Per deck: in VINYL mode whether a finger holds the record and the speed it makes it turn at (1 = normal), and in BEND
+  // mode the speed change (a fraction) its finger makes. Call every frame: a finger that stops moving stops the record
+  // (VINYL) or just leaves the small slowdown (BEND).
   jogs(t) {
     return [0, 1].map((d) => {
       const held = [...this.touches.values()].some((tc) => tc.platter === d);
-      if (held && t - this._lastMove[d] > 0.06) this._omega[d] *= 0.6; // no movement lately: the record slows to a halt
-      return { grabbed: held, rate: held ? clamp(this._omega[d] / NOMINAL_OMEGA, -MAX_RATE, MAX_RATE) : 0 };
+      if (held && t - this._lastMove[d] > 0.06) this._omega[d] *= 0.6; // no movement lately: the finger is still
+      const rate = held ? clamp(this._omega[d] / NOMINAL_OMEGA, -MAX_RATE, MAX_RATE) : 0;
+      if (held && this.mapper.platterMode[d] === 'bend') {
+        // BEND: the finger nudges the speed; the record keeps playing under it
+        return { grabbed: false, rate: 0, nudge: clamp(-BEND_SLOW + BEND_GAIN * rate, -BEND_MAX, BEND_MAX) };
+      }
+      return { grabbed: held, rate, nudge: 0 };
     });
   }
 }

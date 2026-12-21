@@ -103,33 +103,72 @@ test('a crossfader that is switched off cannot be touched; the switch itself sti
   assert.equal(mapper.mixer.xfadeOff, false, 'tapping the switch turns it back on');
 });
 
-test('a finger on a record holds it; moving round scratches it, and holding still stops it', () => {
-  const { touch } = setup();
+const W33 = (2 * Math.PI * 33.333) / 60; // the record's own angular speed
+
+// A finger circling the record at `speed` times the record's speed (negative: anticlockwise), for `seconds`, from `angle0`.
+function circle(touch, p, speed, seconds, { id = 1, t0 = 0, angle0 = 0 } = {}) {
+  let t = t0;
+  const n = Math.round(seconds * 60);
+  for (let i = 1; i <= n; i++) {
+    t = t0 + i / 60;
+    const a = angle0 + W33 * speed * (i / 60);
+    touch.move(id, p.cx + p.r * 0.6 * Math.cos(a), p.cy + p.r * 0.6 * Math.sin(a), t);
+  }
+  return t;
+}
+
+test('VINYL mode: a finger on a record holds it; moving round scratches it, and holding still stops it', () => {
+  const { mapper, touch } = setup();
+  mapper.toggleMode(0); // vinyl
   const p = A.platter;
   assert.deepEqual(touch.jogs(0).map((j) => j.grabbed), [false, false]);
   touch.down(1, p.cx + p.r * 0.6, p.cy, 0);
   assert.deepEqual(touch.jogs(0).map((j) => j.grabbed), [true, false], 'held');
-  // a finger circling clockwise at the record's own speed (33 1/3 rpm = 3.49 rad/s), for half a second
-  const w = (2 * Math.PI * 33.333) / 60;
-  let t = 0;
-  for (let i = 1; i <= 30; i++) {
-    t = i / 60;
-    touch.move(1, p.cx + p.r * 0.6 * Math.cos(w * t), p.cy + p.r * 0.6 * Math.sin(w * t), t);
-  }
+  let t = circle(touch, p, 1, 0.5);
   const moving = touch.jogs(t)[0].rate;
   assert.ok(moving > 0.8 && moving < 1.2, `turning with the finger: ${moving}`);
-  // anticlockwise: backwards
-  for (let i = 1; i <= 30; i++) {
-    const a = w * 0.5 - w * (i / 60);
-    touch.move(1, p.cx + p.r * 0.6 * Math.cos(a), p.cy + p.r * 0.6 * Math.sin(a), 0.5 + i / 60);
-  }
-  assert.ok(touch.jogs(1)[0].rate < -0.8, 'scratching back');
-  // finger still: the record stops
+  t = circle(touch, p, -1, 0.5, { t0: t, angle0: W33 * 0.5 });
+  assert.ok(touch.jogs(t)[0].rate < -0.8, 'scratching back');
   let rate = 1;
-  for (let i = 0; i < 20; i++) rate = touch.jogs(1.2 + i / 60)[0].rate;
+  for (let i = 0; i < 20; i++) rate = touch.jogs(t + 0.1 + i / 60)[0].rate;
   assert.ok(Math.abs(rate) < 0.05, `held still: ${rate}`);
   touch.up(1);
-  assert.deepEqual(touch.jogs(2), [{ grabbed: false, rate: 0 }, { grabbed: false, rate: 0 }], 'let go: it plays on');
+  assert.deepEqual(touch.jogs(5), [{ grabbed: false, rate: 0, nudge: 0 }, { grabbed: false, rate: 0, nudge: 0 }], 'let go: it plays on');
+});
+
+test('BEND mode: a touch slows the record a little, forwards speeds it up, backwards slows it down, faster means more', () => {
+  const { mapper, touch } = setup();
+  assert.equal(mapper.platterMode[0], 'bend');
+  const p = A.platter;
+  assert.deepEqual(touch.jogs(0)[0], { grabbed: false, rate: 0, nudge: 0 }, 'nothing touching: nothing changes');
+  touch.down(1, p.cx + p.r * 0.6, p.cy, 0);
+  const rest = touch.jogs(0.01)[0];
+  assert.equal(rest.grabbed, false, 'the record is not held: it keeps playing');
+  assert.ok(rest.nudge < 0 && rest.nudge > -0.05, `a light touch slows it a little: ${rest.nudge}`);
+
+  const speedAt = (s) => {
+    const m = setup();
+    m.touch.down(1, p.cx + p.r * 0.6, p.cy, 0);
+    const t = circle(m.touch, p, s, 0.5);
+    return m.touch.jogs(t)[0].nudge;
+  };
+  const slowFwd = speedAt(0.5);
+  const fastFwd = speedAt(2);
+  const back = speedAt(-1);
+  assert.ok(slowFwd > 0 && fastFwd > slowFwd * 2, `forwards speeds it up, faster more: ${slowFwd} then ${fastFwd}`);
+  assert.ok(back < rest.nudge, `backwards slows it more than resting: ${back}`);
+  assert.ok(speedAt(-2) < back, 'faster backwards, slower');
+  assert.ok(Math.abs(speedAt(30)) <= 0.5 + 1e-9, 'limited to 50% either way');
+  // holding the finger still goes back to the small slowdown, and letting go to nothing
+  const m = setup();
+  m.touch.down(1, p.cx + p.r * 0.6, p.cy, 0);
+  let t = circle(m.touch, p, 2, 0.4);
+  assert.ok(m.touch.jogs(t)[0].nudge > 0.3);
+  let n = 1;
+  for (let i = 0; i < 30; i++) n = m.touch.jogs(t + 0.1 + i / 60)[0].nudge;
+  assert.ok(n < 0 && n > -0.05, `still: the small slowdown, ${n}`);
+  m.touch.up(1);
+  assert.equal(m.touch.jogs(t + 1)[0].nudge, 0);
 });
 
 test('a touch on empty space does nothing', () => {

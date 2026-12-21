@@ -83,10 +83,21 @@ const savedDelegate = ['auto', 'gpu', 'cpu'].includes(localStorage.getItem('dele
 // Phones: fullscreen and landscape. The keeper (fullscreen.js) re-enters fullscreen after a file chooser knocks the page
 // out of it, on the next tap, and the button below is the obvious way to do it by hand.
 const fsBtn = $('fsBtn');
+let fsBtnTimer = 0;
 const fullscreen = new FullscreenKeeper({
   doc: document,
-  onLost: () => (fsBtn.hidden = false),
-  onRestored: () => (fsBtn.hidden = true),
+  // a small corner button, never over the first screen or the controls, that goes away by itself (a tap anywhere also
+  // returns to fullscreen when a file chooser knocked it out)
+  onLost: () => {
+    if (!$('intro').hidden) return;
+    fsBtn.hidden = false;
+    clearTimeout(fsBtnTimer);
+    fsBtnTimer = setTimeout(() => (fsBtn.hidden = true), 5000);
+  },
+  onRestored: () => {
+    clearTimeout(fsBtnTimer);
+    fsBtn.hidden = true;
+  },
 });
 fsBtn.addEventListener('click', () => fullscreen.enter());
 
@@ -99,7 +110,12 @@ async function start(mode = 'camera') {
     audio = await createAudio();
     music = new MusicController({ decks: audio.decks, size: () => ({ w: stage.w, h: stage.h }) });
     music.onLoad = (deck, title, ok) => {
-      say(ok ? `Loaded “${title}” into deck ${'AB'[deck]}. Press START/STOP to play it. (${audio.decks[deck].coverNote})` : audio.decks[deck].error, ok ? 7000 : 10000);
+      // a track that loads says nothing on screen (the deck's display shows it, and the record's label shows its cover);
+      // only a failure is a popup. What happened to the cover is still in the debug line.
+      if (ok) {
+        noteText = `loaded “${title}” into deck ${'AB'[deck]}: ${audio.decks[deck].coverNote}`;
+        noteUntil = performance.now() + 8000;
+      } else say(audio.decks[deck].error, 10000);
     };
     if (chosenTracks) music.setTracks(chosenTracks);
     touch = new TouchController({
@@ -180,7 +196,7 @@ function loop(now) {
         grabbed: state.grabbed[i] || jogs[i].grabbed, // a finger on the record holds it like a hand does
         jogRate: jogs[i].grabbed ? jogs[i].rate : state.jogRate[i],
         pitch: state.pitch[i],
-        nudge: state.nudge[i],
+        nudge: state.nudge[i] + jogs[i].nudge, // BEND mode under a finger: it speeds the record up or slows it down
         drag: state.drag[i],
       });
     });

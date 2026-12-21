@@ -172,3 +172,24 @@ test('menu items about the hands are hidden in touch-only mode', () => {
     assert.ok(/hand-only/.test(own) || /hand-only/.test(wrapper), `${id} is marked hand-only`);
   }
 });
+
+test('a track that loads is not announced with a popup (only a failed load is)', () => {
+  const main = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  const onLoad = main.slice(main.indexOf('music.onLoad = '), main.indexOf('if (chosenTracks) music.setTracks'));
+  assert.doesNotMatch(onLoad, /say\([^)]*Loaded/);
+  assert.match(onLoad, /else say\(audio\.decks\[deck\]\.error/);
+  assert.match(onLoad, /noteText = `loaded/);
+});
+
+test('the fullscreen button is a small corner button that hides itself and never covers the first screen or the controls', () => {
+  assert.match(html, /<button id="fsBtn" hidden[^>]*>⛶<\/button>/);
+  const fs_ = rule('#fsBtn');
+  assert.match(fs_, /top:/);
+  assert.match(fs_, /right:/);
+  assert.doesNotMatch(fs_, /bottom:/);
+  assert.doesNotMatch(fs_, /left: 50%/);
+  assert.match(fs_, /width:\s*44px/);
+  const main = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  assert.match(main, /if \(!\$\('intro'\)\.hidden\) return;/);
+  assert.match(main, /setTimeout\(\(\) => \(fsBtn\.hidden = true\), 5000\)/);
+});
