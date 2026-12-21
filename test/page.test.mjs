@@ -56,7 +56,7 @@ test('the page height follows the visible area on mobile browsers (dvh) and does
 
 test('phones start fullscreen/landscape from the Start tap and use a lighter camera stream', () => {
   const main = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
-  const start = main.slice(main.indexOf('async function start()'));
+  const start = main.slice(main.indexOf('async function start('));
   assert.ok(start.indexOf('fullscreen.enter()') > -1 && start.indexOf('fullscreen.enter()') < start.indexOf('await'), 'called before any await, so it is still inside the tap');
   const hands = fs.readFileSync(new URL('../src/hands.js', import.meta.url), 'utf8');
   assert.match(hands, /isCoarse\(\)[\s\S]*640[\s\S]*360/);
@@ -139,7 +139,7 @@ test('the first screen explains the three steps, and music can be chosen before 
 test('the time readout switches between remaining and elapsed from hands, mouse and touch', () => {
   const main = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
   assert.match(main, /state\.presses\.time\[i\]\) timeRemaining\[i\] = !timeRemaining\[i\]/);
-  assert.match(main, /hit\?\.kind === 'time'\) timeRemaining\[hit\.deck\] = !timeRemaining\[hit\.deck\]/);
+  assert.match(main, /time: \(d\) => \(timeRemaining\[d\] = !timeRemaining\[d\]\)/, 'and from touch and the mouse');
   assert.match(main, /const timeRemaining = \[true, true\]/);
 });
 
@@ -150,4 +150,25 @@ test('the page shows which version it is, on the first screen and in the debug l
   assert.match(main, /\$\('build'\)\.textContent = `version: \$\{BUILD\}`/);
   assert.match(main, /`\$\{BUILD\} · surface/);
   assert.match(fs.readFileSync(new URL('../src/version.js', import.meta.url), 'utf8'), /export const BUILD = '/);
+});
+
+test('the touchscreen: pointer events drive the device, and a touch-only start needs no camera', () => {
+  const main = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  assert.match(main, /touch\?\.down\(e\.pointerId/);
+  assert.match(main, /touch\?\.move\(e\.pointerId/);
+  assert.match(main, /touch\?\.up\(e\.pointerId/);
+  assert.match(main, /pointercancel/);
+  assert.match(main, /start\('touch'\)/);
+  assert.match(main, /if \(touchOnly\) \{\s*tracker = noTracker/);
+  assert.match(html, /id="startTouch"/);
+  assert.match(css, /body\.touch-only \.hand-only \{ display: none !important/);
+  assert.match(rule('#overlay'), /touch-action:\s*none/);
+});
+
+test('menu items about the hands are hidden in touch-only mode', () => {
+  for (const id of ['delegate', 'surface', 'calib', 'resetCalib', 'pinch', 'showCam', 'margin', 'hints']) {
+    const own = html.match(new RegExp(`<[^>]*id="${id}"[^>]*>`))[0]; // the element itself
+    const wrapper = html.match(new RegExp(`<label[^>]*>(?:(?!</label>)[\\s\\S])*id="${id}"`))?.[0] ?? ''; // or the label around it
+    assert.ok(/hand-only/.test(own) || /hand-only/.test(wrapper), `${id} is marked hand-only`);
+  }
 });

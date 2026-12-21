@@ -34,6 +34,9 @@
     .steps #stepMusic.done { border-color: rgba(76,255,138,0.7); }
     .steps #stepMusic.done .num { background: #2fbf6c; }
     #intro button.secondary { background: #2a2d34; border: 1px solid rgba(255,255,255,0.3); }
+    .intro-bar { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
+    /* started without the camera: the menu items about the hands are of no use */
+    body.touch-only .hand-only { display: none !important; }
     .step-status { font-size: 14px; }
     .build { color: #5d626b; font-size: 11px; margin: 4px 0 0; }
     #stepMusic.done .step-status { color: #4cff8a; }
@@ -121,6 +124,7 @@
       </li>
       <li>
         <h2><span class="num">2</span> Press Start and allow the camera</h2>
+        <p><b>Slow phone, or no camera?</b> Press <b>Touch only</b> instead: it plays with your fingers on the screen (tap the buttons, drag knobs and sliders, move a finger round a record to scratch) and needs no camera at all.</p>
         <p>Prop the device up so the camera sees you, wear headphones or use speakers, and hold your hands about <b>30 cm</b> from the camera, with both hands in view. Good light helps.</p>
       </li>
       <li>
@@ -150,7 +154,7 @@
     <p id="status">Needs camera access and headphones/speakers. Best with good light.</p>
     <p id="build" class="build"></p>
    </div>
-   <div class="intro-bar"><button id="start">Start</button></div>
+   <div class="intro-bar"><button id="start">Start</button> <button id="startTouch" class="secondary" title="No camera and no hand tracking: play with your fingers on the screen. Light enough for any phone.">Touch only (no camera)</button></div>
   </div>
 
   <button id="fsBtn" hidden>⛶ Tap to go fullscreen</button>
@@ -237,14 +241,14 @@
     <label class="reach" title="The line of numbers at the top left: frame rates, hand distances, pinch readings and warnings. Warnings still show when it is off."><input id="debug" type="checkbox" /> Debug info</label>
     <label class="reach" title="What the middle of the mixer shows: the level meter, or both tracks' waveforms running past a playhead, to match them by eye (key W switches)">Centre <select id="center"><option value="meter">Level meter</option><option value="wave">Waveforms</option></select></label>
     <label class="reach" title="Show each track's BPM next to the tempo change (an estimate for your own files). Off: ears only."><input id="showBpm" type="checkbox" /> BPM</label>
-    <label class="reach" title="Show what each hand is doing, or why a grab is not happening"><input id="hints" type="checkbox" /> Hints</label>
-    <label class="reach" title="Which engine runs the hand model. Auto = GPU on desktop; on phones GPU with a self-check that falls back to CPU if it finds no hands. If hands never appear, pick CPU.">Detector <select id="delegate"><option value="auto">Auto</option><option value="gpu">GPU</option><option value="cpu">CPU</option></select></label>
-    <label class="reach" title="The locked distance of the virtual surface. Hover your pointer in front of it and go through it to click; press a flat hand through it to touch a record.">Surface <input id="surface" type="range" min="20" max="50" step="1" /> <span id="surfaceVal"></span> cm</label>
-    <button id="calib" title="Measure both hands: flat hands for the surface, pinch, open, twist and a pointer click">Calibrate</button>
-    <button id="resetCalib" title="Forget the calibration and go back to the built-in defaults (the page reloads)">Reset calibration</button>
-    <label class="reach" title="How close thumb and index must be to count as a pinch. Lower = stricter.">Pinch <input id="pinch" type="range" min="0.1" max="0.45" step="0.01" /> <span id="pinchVal"></span></label>
-    <label class="reach"><input id="showCam" type="checkbox" /> Camera view</label>
-    <label class="reach" title="How much extra camera view surrounds the screen, so hands at the screen edges are not cut off">Margin <input id="margin" type="range" min="0" max="0.35" step="0.01" /> <span id="marginVal"></span></label>
+    <label class="reach hand-only" title="Show what each hand is doing, or why a grab is not happening"><input id="hints" type="checkbox" /> Hints</label>
+    <label class="reach hand-only" title="Which engine runs the hand model. Auto = GPU on desktop; on phones GPU with a self-check that falls back to CPU if it finds no hands. If hands never appear, pick CPU.">Detector <select id="delegate"><option value="auto">Auto</option><option value="gpu">GPU</option><option value="cpu">CPU</option></select></label>
+    <label class="reach hand-only" title="The locked distance of the virtual surface. Hover your pointer in front of it and go through it to click; press a flat hand through it to touch a record.">Surface <input id="surface" type="range" min="20" max="50" step="1" /> <span id="surfaceVal"></span> cm</label>
+    <button class="hand-only" id="calib" title="Measure both hands: flat hands for the surface, pinch, open, twist and a pointer click">Calibrate</button>
+    <button class="hand-only" id="resetCalib" title="Forget the calibration and go back to the built-in defaults (the page reloads)">Reset calibration</button>
+    <label class="reach hand-only" title="How close thumb and index must be to count as a pinch. Lower = stricter.">Pinch <input id="pinch" type="range" min="0.1" max="0.45" step="0.01" /> <span id="pinchVal"></span></label>
+    <label class="reach hand-only"><input id="showCam" type="checkbox" /> Camera view</label>
+    <label class="reach hand-only" title="How much extra camera view surrounds the screen, so hands at the screen edges are not cut off">Margin <input id="margin" type="range" min="0" max="0.35" step="0.01" /> <span id="marginVal"></span></label>
   </div>
 
   <script type="importmap">

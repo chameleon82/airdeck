@@ -72,6 +72,21 @@ Each gesture has its own job, so a hand over a deck is never ambiguous:
 
 Aim at a button while your fingertip is still in front of the surface. Within about **4 cm** of the surface the button under the cursor is **locked**: the cursor holds still on it and the click goes to that button, however your finger drifts as it curls or comes closer at an angle. The lock lets go only if your hand clearly moves away (about a tenth of the screen height), and a sweep like that never clicks. While you point over a deck, the hand is **drawn lowered onto the buttons**, so your fingertip is on the button you are aiming at.
 
+## Touchscreen
+
+AirDeck can be played with your fingers (or a mouse), with or without the hands. On the first screen **Touch only (no camera)** starts it without the camera and without the hand model: nothing heavy runs, so it suits a slow phone. With the camera on, touch works as well, at the same time. A touch works on the whole device:
+
+| Touch | What it does |
+|---|---|
+| Tap a button | START/STOP, CUE, EJECT (opens the track list), VINYL/BEND, the time readout (remaining / elapsed), SMOOTH/SHARP, the crossfader switch |
+| Drag a knob up or down | turn it (about a third of the screen height for its whole range) |
+| Drag a fader, the crossfader or a tempo slider | it follows your finger from where it was: touching never makes it jump |
+| Put a finger on a record and move it round | scratch: the record holds under your finger, turns as fast as your finger turns it (forwards or back), stops while you hold still, and plays on when you let go |
+| Two or more fingers | one control each, at the same time |
+| The track list | drag to scroll, tap a track to load it, tap CLOSE |
+
+In touch-only mode the menu items about the hands (Detector, Surface, Calibrate, Pinch, Camera view, Margin, Hints) are hidden. Touch changes the same settings the hands do, so the two can be mixed.
+
 ## The first screen
 
 The first screen walks through three steps: **1. Choose your music** (a button that picks the folder holding your songs, with a green tick and the number of tracks once it is found, or skip it to play the two demo loops), **2. Press Start and allow the camera** (and where to put the device and your hands), **3. Play with your hands** (a short table: load a track with EJECT, buttons, records, knobs, faders). The long list of gestures and settings is under "More about the gestures and settings". Your chosen folder is remembered for the session; after Start, EJECT on a deck opens the track list. Without a folder, a message after Start says how to add music (☰ menu → Music folder…).
@@ -167,6 +182,7 @@ The whole thing is drawn as one all-in-one device, in `src/skin.js`: a single br
 - `src/deck-worklet.js` — AudioWorklet with a fractional read head (forward and reverse) and rate smoothing.
 - `src/audio.js` — two decks, mixer graph (3-band EQ, faders, crossfader), demo tracks, file loading.
 - `src/waveform.js` — the waveform overview of a loaded track (for the centre display).
+- `src/touch.js` — touchscreen and mouse control of the buttons, knobs, sliders and records.
 - `src/overlap.js` — is a hand over the camera view (so it can fade away and show the buttons under it).
 - `src/cover.js` — cover art from MP3 (ID3), FLAC and M4A files.
 - `src/bpm.js` — tempo estimate for a loaded track (onset curve + autocorrelation).

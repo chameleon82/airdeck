@@ -431,7 +431,7 @@ export function palmAngle(p) {
 }
 
 // How close `pt` is to a control: 0 = on it, 1 = at the edge of its hit area, >1 = a miss.
-function hitScore(ctl, pt, pad) {
+export function hitScore(ctl, pt, pad) {
   if (ctl.rect) {
     const { x0, x1, y0, y1 } = ctl.rect;
     const dx = Math.max(x0 - pt.x, 0, pt.x - x1);

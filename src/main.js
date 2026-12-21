@@ -8,6 +8,7 @@ import { FullscreenKeeper } from './fullscreen.js';
 import { MusicController } from './music.js';
 import { handsOverRect } from './overlap.js';
 import { BUILD } from './version.js';
+import { TouchController } from './touch.js';
 import { tracksFromDirectory, tracksFromFileList } from './library.js';
 
 const $ = (id) => document.getElementById(id);
@@ -18,6 +19,10 @@ const hud = $('hud');
 const status = $('status');
 
 let tracker = new HandTracker(video); // replaced by createTracker() when Start is tapped
+let touch = null; // the touchscreen / mouse control of the device (touch.js)
+let touchOnly = false; // started without the camera: no hand tracking, just touch
+// what stands in for the hand tracker when there is none
+const noTracker = { detect: () => null, stats: { frames: 0, withHands: 0, lastAt: 0 }, inferMs: 0, label: 'touch only', landmarker: null, error: null, note: null, async setDelegate() {} };
 const mapper = new GestureMapper();
 const stage = new Stage($('bg'), $('gl'), $('overlay'));
 
@@ -85,7 +90,8 @@ const fullscreen = new FullscreenKeeper({
 });
 fsBtn.addEventListener('click', () => fullscreen.enter());
 
-async function start() {
+async function start(mode = 'camera') {
+  touchOnly = mode === 'touch';
   if (coarse) fullscreen.enter(); // called straight from the Start tap: browsers only allow fullscreen from a tap
   $('start').disabled = true;
   try {
@@ -96,8 +102,25 @@ async function start() {
       say(ok ? `Loaded “${title}” into deck ${'AB'[deck]}. Press START/STOP to play it. (${audio.decks[deck].coverNote})` : audio.decks[deck].error, ok ? 7000 : 10000);
     };
     if (chosenTracks) music.setTracks(chosenTracks);
-    status.textContent = 'Starting camera + loading hand model…';
-    tracker = await makeTracker(savedDelegate);
+    touch = new TouchController({
+      mapper,
+      size: () => ({ w: stage.w, h: stage.h }),
+      actions: {
+        play: togglePlay,
+        cue: cueDeck,
+        eject: (d) => music.openFor(d),
+        time: (d) => (timeRemaining[d] = !timeRemaining[d]),
+        tap: (x, y) => stage.addRipple(x, y),
+      },
+    });
+    if (touchOnly) {
+      tracker = noTracker; // no camera, no hand model: light enough for any phone
+      document.body.classList.add('touch-only');
+      inset.hidden = true; // there is no camera picture to show
+    } else {
+      status.textContent = 'Starting camera + loading hand model…';
+      tracker = await makeTracker(savedDelegate);
+    }
   } catch (err) {
     console.error(err);
     status.textContent = `Error: ${err.message}`;
@@ -120,6 +143,16 @@ async function start() {
   requestAnimationFrame(loop);
 }
 
+// what a hand's clicks did this frame: the one-shot buttons
+function applyPresses() {
+  audio.decks.forEach((_, i) => {
+    if (state.presses.eject[i]) music.openFor(i);
+    if (state.presses.play[i]) togglePlay(i);
+    if (state.presses.cue[i]) cueDeck(i);
+    if (state.presses.time[i]) timeRemaining[i] = !timeRemaining[i];
+  });
+}
+
 function loop(now) {
   requestAnimationFrame(loop);
   const { decks, mixer } = audio;
@@ -133,12 +166,23 @@ function loop(now) {
     state = mapper.update(detected.landmarks, now / 1000, { w: stage.w, h: stage.h }, detected.world);
     music.applyUi(state.ui);
     for (const poke of state.pokes) stage.addRipple(poke.x, poke.y); // a ring where a poke clicked
+    applyPresses();
+  } else if (touchOnly && !calib) {
+    state = mapper.update([], now / 1000, { w: stage.w, h: stage.h }, []); // no hands: just keep the picture of the device current
+    music.applyUi(state.ui);
+  }
+  if (state) {
+    // the touchscreen changes the tempo between detections: show and play the current value
+    state.pitch = [...mapper.pitch];
+    const jogs = touch.jogs(now / 1000);
     decks.forEach((deck, i) => {
-      if (state.presses.eject[i]) music.openFor(i);
-      if (state.presses.play[i]) togglePlay(i);
-      if (state.presses.cue[i]) cueDeck(i);
-      if (state.presses.time[i]) timeRemaining[i] = !timeRemaining[i];
-      deck.control({ grabbed: state.grabbed[i], jogRate: state.jogRate[i], pitch: state.pitch[i], nudge: state.nudge[i], drag: state.drag[i] });
+      deck.control({
+        grabbed: state.grabbed[i] || jogs[i].grabbed, // a finger on the record holds it like a hand does
+        jogRate: jogs[i].grabbed ? jogs[i].rate : state.jogRate[i],
+        pitch: state.pitch[i],
+        nudge: state.nudge[i],
+        drag: state.drag[i],
+      });
     });
     mixer.apply(state.mixer);
   }
@@ -177,7 +221,7 @@ function loop(now) {
   const reaches = (state?.hands ?? []).map((hd) => `${hd.cm.toFixed(0)}cm`).join('/');
   const pinches = (state?.hands ?? []).map((hd) => (Math.abs(hd.pinchRaw - hd.pinchRatio) > 0.005 ? `${hd.pinchRatio.toFixed(2)} (raw ${hd.pinchRaw.toFixed(2)})` : hd.pinchRatio.toFixed(2))).join('/');
   const idle = tracker.landmarker && tracker.stats.lastAt && now - tracker.stats.lastAt > 2000;
-  const warn = tracker.error ? ` · ⚠ ${tracker.error}` : idle ? ' · ⚠ no camera frames reaching the detector' : !tracker.stats.frames ? ' · waiting for the first frame…' : '';
+  const warn = touchOnly ? '' : tracker.error ? ` · ⚠ ${tracker.error}` : idle ? ' · ⚠ no camera frames reaching the detector' : !tracker.stats.frames ? ' · waiting for the first frame…' : '';
   const full =
     `${BUILD} · surface ${mapper.surfaceCm} cm · ${tracker.label ?? '…'} f${tracker.stats.frames}/h${tracker.stats.withHands} · cam ${fps.toFixed(0)} fps · infer ${tracker.inferMs.toFixed(0)} ms · draw ${drawMs.toFixed(0)} ms @${loopFps.toFixed(0)} fps · dist ${reaches || '-'} · pinch ${pinches || '-'} (on <${mapper.pinchOn.toFixed(2)}) · ` +
     decks
@@ -557,7 +601,8 @@ hints.addEventListener('change', () => {
   localStorage.setItem('hints', hints.checked ? '1' : '0');
 });
 
-$('start').addEventListener('click', start);
+$('start').addEventListener('click', () => start('camera'));
+$('startTouch').addEventListener('click', () => start('touch'));
 $('menuBtn').addEventListener('click', () => $('controls').classList.toggle('open'));
 addEventListener('keydown', (e) => {
   if (!audio || $('controls').hidden) return;
@@ -615,14 +660,18 @@ overlayEl.addEventListener('pointerdown', (e) => {
     overlayEl.setPointerCapture(e.pointerId);
     return;
   }
-  const hit = music.tapDevice(e.offsetX, e.offsetY); // a click or tap on EJECT / START-STOP
-  if (hit?.kind === 'play') togglePlay(hit.deck);
-  if (hit?.kind === 'cue') cueDeck(hit.deck);
-  if (hit?.kind === 'time') timeRemaining[hit.deck] = !timeRemaining[hit.deck];
-  else if (hit?.kind === 'mode') mapper.toggleMode(hit.deck);
+  // a touch or a click on the device itself: buttons, knobs, sliders, records (touch.js)
+  if (touch?.down(e.pointerId, e.offsetX, e.offsetY, e.timeStamp / 1000)) overlayEl.setPointerCapture(e.pointerId);
 });
-overlayEl.addEventListener('pointermove', (e) => music?.pointerMove(e.offsetX, e.offsetY));
-overlayEl.addEventListener('pointerup', (e) => music?.pointerUp(e.offsetX, e.offsetY));
+overlayEl.addEventListener('pointermove', (e) => {
+  music?.pointerMove(e.offsetX, e.offsetY);
+  touch?.move(e.pointerId, e.offsetX, e.offsetY, e.timeStamp / 1000);
+});
+overlayEl.addEventListener('pointerup', (e) => {
+  music?.pointerUp(e.offsetX, e.offsetY);
+  touch?.up(e.pointerId);
+});
+overlayEl.addEventListener('pointercancel', (e) => touch?.up(e.pointerId));
 overlayEl.addEventListener('wheel', (e) => music?.wheel(e.deltaY) && e.preventDefault(), { passive: false });
 addEventListener('keydown', (e) => {
   if (music?.key(e.code)) e.preventDefault();
